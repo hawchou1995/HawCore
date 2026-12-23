@@ -1,0 +1,15 @@
+<Project>
+  <!-- Task 14 · RFFPlus: link the original production sources read-only. The standalone BepInPlugin
+       entry (RFFPlus/Plugin.cs, global.json, tests, bin/obj/artifacts/reports) is intentionally not
+       linked; Modules/Combat/RFFPlusPlugin.cs provides the HawCore adapter with the same static
+       surface (Plugin.Cfg_*, Logger, Reload, EnsureConfigFresh) used by the linked sources and the
+       HawModuleBase-style registrar (Modules/Combat/RFFPlusAdapter.cs). -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RFFPlus\DamageResolver.cs" Link="Modules\Combat\RFFPlus\DamageResolver.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RFFPlus\Diagnostics.cs" Link="Modules\Combat\RFFPlus\Diagnostics.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RFFPlus\HotReload.cs" Link="Modules\Combat\RFFPlus\HotReload.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RFFPlus\Obs.cs" Link="Modules\Combat\RFFPlus\Obs.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RFFPlus\ObsCore.cs" Link="Modules\Combat\RFFPlus\ObsCore.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RFFPlus\Patches.cs" Link="Modules\Combat\RFFPlus\Patches.cs" />
+  </ItemGroup>
+</Project>

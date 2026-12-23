@@ -1,0 +1,5 @@
+<Project>
+  <!-- Task 15 · ClickFix: HawCore 独立实现（参考 Flowaria-Click 思路，不复制上游代码/DLL/图标）。
+       旧 fork 的 ClickPolicy.cs 与 TimedButtonPatches.cs 不再链接；本目录下的 ClickFixPolicy.cs、
+       ClickFixPatches.cs 由 SDK 默认 glob 自动编译，避免与链接文件重复。 -->
+</Project>

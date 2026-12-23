@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>HawCore</AssemblyName>
+    <RootNamespace>HawCore</RootNamespace>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <!-- 旧项目（conflictmodlist / StackProMax / DropItemEverywhere / ...）依赖 SDK 的隐式 using：
+         它们只在自己的 csproj 里 enable，HawCore 主工程原先 disable 会让这些只读链接的源码缺
+         System/Collections.Generic/IO/Linq 等。这里改为 enable 并保留原 explicit using 等价语义；
+         之前担心的“与旧源码显式 using 冲突”在 C# 中并不构成错误（重复 using 合法）。 -->
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>1.1.8</Version>
+    <AssemblyVersion>1.1.8.0</AssemblyVersion>
+    <FileVersion>1.1.8.0</FileVersion>
+    <GTFO_DIR Condition="'$(GTFO_DIR)' == ''">C:\Program Files (x86)\Steam\steamapps\common\GTFO</GTFO_DIR>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="HawCore.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <_HawCoreBepInEx Include="$(GTFO_DIR)\BepInEx\core\*.dll" Exclude="$(GTFO_DIR)\BepInEx\core\dobby.dll" />
+    <_HawCoreBepInEx Include="$(GTFO_DIR)\BepInEx\interop\*.dll" />
+    <Reference Include="@(_HawCoreBepInEx)">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <!-- Each module domain owns Modules/<Domain>/*.targets (linked sources only; module-local .cs is
+       compiled by the SDK default glob). Wildcard import with no matches is a no-op. -->
+  <Import Project="$(MSBuildThisFileDirectory)Modules\*\*.targets" Condition="Exists('$(MSBuildThisFileDirectory)Modules')" />
+</Project>

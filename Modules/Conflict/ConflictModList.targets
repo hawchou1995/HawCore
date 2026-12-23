@@ -1,0 +1,30 @@
+<Project>
+  <!--
+    HawCore 自动导入 Modules/*/*.targets。
+    conflictmodlist 原工程只读：这里只链接未改动的生产源码；需要适配的
+    Plugin.cs / TeamVersionsDriver.cs / shared/Matrix.cs 使用本目录专用版本。
+  -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\src\HikariaLoadoutAnchor.cs" Link="Modules\Conflict\Linked\HikariaLoadoutAnchor.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\src\LobbyButtons.cs" Link="Modules\Conflict\Linked\LobbyButtons.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\src\LobbyInventory.cs" Link="Modules\Conflict\Linked\LobbyInventory.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\src\LobbyNetworkHud.cs" Link="Modules\Conflict\Linked\LobbyNetworkHud.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\src\SteamRouteEstimate.cs" Link="Modules\Conflict\Linked\SteamRouteEstimate.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\src\TeamNetwork.cs" Link="Modules\Conflict\Linked\TeamNetwork.cs" />
+
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\ButtonLayout.cs" Link="Modules\Conflict\Linked\ButtonLayout.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\FieldTerminalTheme.cs" Link="Modules\Conflict\Linked\FieldTerminalTheme.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\HudCard.cs" Link="Modules\Conflict\Linked\HudCard.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\InventoryWire.cs" Link="Modules\Conflict\Linked\InventoryWire.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\ListRail.cs" Link="Modules\Conflict\Linked\ListRail.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\NameMarkup.cs" Link="Modules\Conflict\Linked\NameMarkup.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\NetworkLink.cs" Link="Modules\Conflict\Linked\NetworkLink.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\NetworkService.cs" Link="Modules\Conflict\Linked\NetworkService.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\NetworkWire.cs" Link="Modules\Conflict\Linked\NetworkWire.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\PanelAnchor.cs" Link="Modules\Conflict\Linked\PanelAnchor.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\PanelModel.cs" Link="Modules\Conflict\Linked\PanelModel.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\PanelPointer.cs" Link="Modules\Conflict\Linked\PanelPointer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\RouteMarkerPublication.cs" Link="Modules\Conflict\Linked\RouteMarkerPublication.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\conflictmodlist\shared\SlotHudLayout.cs" Link="Modules\Conflict\Linked\SlotHudLayout.cs" />
+  </ItemGroup>
+</Project>
