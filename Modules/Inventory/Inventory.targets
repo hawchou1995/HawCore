@@ -8,36 +8,36 @@
   -->
   <ItemGroup>
     <!-- DropItemEverywhere 1.0.14 production sources (namespace HawChow.DropItemEverywhere). -->
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ConfigReloadGate.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ConfigReloadGate.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ContainerSlotState.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ContainerSlotState.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ContainerStoreIntent.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ContainerStoreIntent.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\DropItemKeys.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\DropItemKeys.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ConfigReloadGate.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ConfigReloadGate.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ContainerSlotState.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ContainerSlotState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ContainerStoreIntent.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ContainerStoreIntent.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\DropItemKeys.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\DropItemKeys.cs" />
     <!-- DropPreview.cs is not linked from the legacy tree: HawCore enables ImplicitUsings, so DropPreviewLegacy.cs keeps the same logic with the IL2CPP Dictionary/List fully qualified. -->
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\DropPolicy.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\DropPolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\InteractionPrompt.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\InteractionPrompt.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ItemDropper.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ItemDropper.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\LeftoverPickupLedger.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\LeftoverPickupLedger.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PendingPlacementBook.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PendingPlacementBook.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PlacementController.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PlacementController.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PluginInfo.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PluginInfo.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PromptCleanupAction.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PromptCleanupAction.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PromptOwnership.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PromptOwnership.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ResourceContainerSlot.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ResourceContainerSlot.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\SlotOwnershipPolicy.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\SlotOwnershipPolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\SlotRegistry.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\SlotRegistry.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\SurfaceProbe.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\SurfaceProbe.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\UiProbeRunner.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\UiProbeRunner.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\VanillaInteractionGuard.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\VanillaInteractionGuard.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\DropPolicy.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\DropPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\InteractionPrompt.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\InteractionPrompt.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ItemDropper.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ItemDropper.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\LeftoverPickupLedger.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\LeftoverPickupLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PendingPlacementBook.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PendingPlacementBook.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PlacementController.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PlacementController.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PluginInfo.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PluginInfo.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PromptCleanupAction.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PromptCleanupAction.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\PromptOwnership.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\PromptOwnership.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\ResourceContainerSlot.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\ResourceContainerSlot.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\SlotOwnershipPolicy.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\SlotOwnershipPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\SlotRegistry.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\SlotRegistry.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\SurfaceProbe.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\SurfaceProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\UiProbeRunner.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\UiProbeRunner.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\DropItemEverywhere.PublicHotfix\src\HawChow\DropItemEverywhere\VanillaInteractionGuard.cs" Link="Modules\Inventory\Legacy\DropItemEverywhere\VanillaInteractionGuard.cs" />
 
     <!-- StackProMax 1.3.10 production sources (namespace HawChow.StackProMax). -->
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\ConfigReloadPolicy.cs" Link="Modules\Inventory\Legacy\StackProMax\ConfigReloadPolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\ConsumableConsumptionPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\ConsumableConsumptionPatch.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\ConsumptionSeamPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\ConsumptionSeamPatch.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\PickupStackPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\PickupStackPatch.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\PluginInfo.cs" Link="Modules\Inventory\Legacy\StackProMax\PluginInfo.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\ResourcePackConsumptionPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\ResourcePackConsumptionPatch.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\StackKind.cs" Link="Modules\Inventory\Legacy\StackProMax\StackKind.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\StackPlan.cs" Link="Modules\Inventory\Legacy\StackProMax\StackPlan.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\StackProMax.Stable\src\StackPolicy.cs" Link="Modules\Inventory\Legacy\StackProMax\StackPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\ConfigReloadPolicy.cs" Link="Modules\Inventory\Legacy\StackProMax\ConfigReloadPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\ConsumableConsumptionPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\ConsumableConsumptionPatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\ConsumptionSeamPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\ConsumptionSeamPatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\PickupStackPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\PickupStackPatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\PluginInfo.cs" Link="Modules\Inventory\Legacy\StackProMax\PluginInfo.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\ResourcePackConsumptionPatch.cs" Link="Modules\Inventory\Legacy\StackProMax\ResourcePackConsumptionPatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\StackKind.cs" Link="Modules\Inventory\Legacy\StackProMax\StackKind.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\StackPlan.cs" Link="Modules\Inventory\Legacy\StackProMax\StackPlan.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\StackProMax.Stable\src\StackPolicy.cs" Link="Modules\Inventory\Legacy\StackProMax\StackPolicy.cs" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "_readme": "See README.txt in this folder. Each cue may be: {\"type\":\"native\"} (the ReadySoundEvent from the config file), {\"type\":\"playerVoice\",\"event\":\"PLAY_CL_SCAN\"} (the character's own native Scan line), {\"type\":\"wwise\",\"event\":\"<one of the listed symbols>\"}, {\"type\":\"wav\",\"file\":\"my sound.wav\",\"volume\":1.0} (a local file in this folder) or {\"type\":\"none\"}. Delete this file to get the built-in defaults back.",
+  "default": { "type": "native" },
+  "cues": {
+    "scanner": { "type": "playerVoice", "event": "PLAY_CL_SCAN" },
+    "weapon": { "type": "native" },
+    "melee": { "type": "native" }
+  }
+}

@@ -11,25 +11,25 @@
     <DefineConstants>$(DefineConstants);HAWCORE_EMBEDDED</DefineConstants>
   </PropertyGroup>
   <ItemGroup Label="GlowStickOnBodyRestored">
-    <Compile Include="$(MSBuildThisFileDirectory)../../../GlowStickOnBodyRestored/Patches.cs" Link="Modules/Visual/GlowStickOnBodyRestored/Patches.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../GlowStickOnBodyRestored/Rainbow.cs" Link="Modules/Visual/GlowStickOnBodyRestored/Rainbow.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../GlowStickOnBodyRestored/CustomPalette.cs" Link="Modules/Visual/GlowStickOnBodyRestored/CustomPalette.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../GlowStickOnBodyRestored/GlowLife.cs" Link="Modules/Visual/GlowStickOnBodyRestored/GlowLife.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../GlowStickOnBodyRestored/StickManager.cs" Link="Modules/Visual/GlowStickOnBodyRestored/StickManager.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/GlowStickOnBodyRestored/Patches.cs" Link="Modules/Visual/GlowStickOnBodyRestored/Patches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/GlowStickOnBodyRestored/Rainbow.cs" Link="Modules/Visual/GlowStickOnBodyRestored/Rainbow.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/GlowStickOnBodyRestored/CustomPalette.cs" Link="Modules/Visual/GlowStickOnBodyRestored/CustomPalette.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/GlowStickOnBodyRestored/GlowLife.cs" Link="Modules/Visual/GlowStickOnBodyRestored/GlowLife.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/GlowStickOnBodyRestored/StickManager.cs" Link="Modules/Visual/GlowStickOnBodyRestored/StickManager.cs" />
   </ItemGroup>
   <ItemGroup Label="CyberScouts">
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/AnchorDiagnostics.cs" Link="Modules/Visual/CyberScouts/Core/AnchorDiagnostics.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/ColorCycleEngine.cs" Link="Modules/Visual/CyberScouts/Core/ColorCycleEngine.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/Colors.cs" Link="Modules/Visual/CyberScouts/Core/Colors.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/Emissive.cs" Link="Modules/Visual/CyberScouts/Core/Emissive.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/FxDispatch.cs" Link="Modules/Visual/CyberScouts/Core/FxDispatch.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/MoteDispatch.cs" Link="Modules/Visual/CyberScouts/Core/MoteDispatch.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/MoteVisuals.cs" Link="Modules/Visual/CyberScouts/Core/MoteVisuals.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/ReflectionAccess.cs" Link="Modules/Visual/CyberScouts/Core/ReflectionAccess.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/RendererDiscovery.cs" Link="Modules/Visual/CyberScouts/Core/RendererDiscovery.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/RuntimeTuning.cs" Link="Modules/Visual/CyberScouts/Core/RuntimeTuning.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/ScoutTendrilEffect.cs" Link="Modules/Visual/CyberScouts/Core/ScoutTendrilEffect.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/Settings.cs" Link="Modules/Visual/CyberScouts/Core/Settings.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../../../CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/TendrilPose.cs" Link="Modules/Visual/CyberScouts/Core/TendrilPose.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/AnchorDiagnostics.cs" Link="Modules/Visual/CyberScouts/Core/AnchorDiagnostics.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/ColorCycleEngine.cs" Link="Modules/Visual/CyberScouts/Core/ColorCycleEngine.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/Colors.cs" Link="Modules/Visual/CyberScouts/Core/Colors.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/Emissive.cs" Link="Modules/Visual/CyberScouts/Core/Emissive.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/FxDispatch.cs" Link="Modules/Visual/CyberScouts/Core/FxDispatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/MoteDispatch.cs" Link="Modules/Visual/CyberScouts/Core/MoteDispatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/MoteVisuals.cs" Link="Modules/Visual/CyberScouts/Core/MoteVisuals.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/ReflectionAccess.cs" Link="Modules/Visual/CyberScouts/Core/ReflectionAccess.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/RendererDiscovery.cs" Link="Modules/Visual/CyberScouts/Core/RendererDiscovery.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/RuntimeTuning.cs" Link="Modules/Visual/CyberScouts/Core/RuntimeTuning.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/ScoutTendrilEffect.cs" Link="Modules/Visual/CyberScouts/Core/ScoutTendrilEffect.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/Settings.cs" Link="Modules/Visual/CyberScouts/Core/Settings.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../Embedded/CyberpunkScoutTendrils/src/CyberpunkScoutTendrils/Core/TendrilPose.cs" Link="Modules/Visual/CyberScouts/Core/TendrilPose.cs" />
   </ItemGroup>
 </Project>

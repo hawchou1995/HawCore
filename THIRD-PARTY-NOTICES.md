@@ -2,12 +2,12 @@
 
 本文件只适用于下面列出的组件，不构成本仓库整体的许可授权。本仓库其余部分不因此获得授权；根目录没有新增 `LICENSE` 文件，各部分的版权与归属仍以原项目及根目录 `README.md` 的署名说明为准。
 
-下列组件的完整源码目录未包含在本仓库中。本仓库中的相关适配文件与构建引用链涉及这些组件，因此按原许可要求在下方保留其版权与许可声明。
+下列组件的源码已收录在本仓库 `Embedded/` 下的同名目录中，对应组件目录保留了原始 `LICENSE` 文件，并按原许可要求在下方保留其版权与许可声明。
 
 ## CustomLobbyCode（自定义大厅码）
 
 - 对应组件：CustomLobbyCode 及其默认模板字符串与 `CustomLobbyCodeString` 令牌命名相关内容。
-- 涉及本仓库内容：`Modules/Lobby/` 下的自定义大厅码适配代码及相关 `.targets` 引用。
+- 涉及本仓库内容：`Embedded/CustomLobbyCode/` 下的源码、`Modules/Lobby/` 下的自定义大厅码适配代码及相关 `.targets` 引用。
 - 许可：MIT License，Copyright (c) 2026 HawChow。
 - 衍生材料：TheArchive.Core、TheArchive.Essentials、TheArchive.RichPresence（https://github.com/AuriRex/GTFO_TheArchive），Copyright (c) 2021 AuriRex，MIT License。按原组件许可文件说明，衍生范围为默认模板字符串与 `CustomLobbyCodeString` 的令牌命名界面。
 
@@ -66,7 +66,7 @@ SOFTWARE.
 ## StackProMax.Stable（堆叠上限）
 
 - 对应组件：StackProMax.Stable（1.3.10）。
-- 涉及本仓库内容：`Modules/Inventory/StackProMaxEntry.cs` 及相关 `.targets` 引用。
+- 涉及本仓库内容：`Embedded/StackProMax.Stable/` 下的源码、`Modules/Inventory/StackProMaxEntry.cs` 及相关 `.targets` 引用。
 - 许可：MIT License，Copyright (c) 2026 HawChow。
 
 StackProMax.Stable 的 MIT License 全文：

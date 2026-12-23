@@ -11,16 +11,16 @@
        provides the adapter and Chinese configuration bridge.
        CustomLobbyCode.Core: every production *.cs is linked unchanged. -->
   <ItemGroup>
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RandomLevel\src\RandomLevel\PluginInfo.cs" Link="Modules\Lobby\RandomLevel\Linked\PluginInfo.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RandomLevel\src\RandomLevel\Runtime\*.cs" Link="Modules\Lobby\RandomLevel\Linked\Runtime\%(Filename)%(Extension)" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RandomLevel\src\RandomLevel\UI\*.cs" Link="Modules\Lobby\RandomLevel\Linked\UI\%(Filename)%(Extension)" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\RandomLevel\src\RandomLevel.Core\*.cs" Link="Modules\Lobby\RandomLevel\Linked\Core\%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\RandomLevel\src\RandomLevel\PluginInfo.cs" Link="Modules\Lobby\RandomLevel\Linked\PluginInfo.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\RandomLevel\src\RandomLevel\Runtime\*.cs" Link="Modules\Lobby\RandomLevel\Linked\Runtime\%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\RandomLevel\src\RandomLevel\UI\*.cs" Link="Modules\Lobby\RandomLevel\Linked\UI\%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\RandomLevel\src\RandomLevel.Core\*.cs" Link="Modules\Lobby\RandomLevel\Linked\Core\%(Filename)%(Extension)" />
 
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\CustomLobbyCode\src\CustomLobbyCode\CopyButton.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\CopyButton.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\CustomLobbyCode\src\CustomLobbyCode\CopyService.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\CopyService.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\CustomLobbyCode\src\CustomLobbyCode\GameProbe.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\GameProbe.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\CustomLobbyCode\src\CustomLobbyCode\MenuTextWiring.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\MenuTextWiring.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\CustomLobbyCode\src\CustomLobbyCode\PasteHostReader.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\PasteHostReader.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\CustomLobbyCode\src\CustomLobbyCode.Core\*.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\Core\%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CustomLobbyCode\src\CustomLobbyCode\CopyButton.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\CopyButton.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CustomLobbyCode\src\CustomLobbyCode\CopyService.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\CopyService.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CustomLobbyCode\src\CustomLobbyCode\GameProbe.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\GameProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CustomLobbyCode\src\CustomLobbyCode\MenuTextWiring.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\MenuTextWiring.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CustomLobbyCode\src\CustomLobbyCode\PasteHostReader.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\PasteHostReader.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CustomLobbyCode\src\CustomLobbyCode.Core\*.cs" Link="Modules\Lobby\CustomLobbyCode\Linked\Core\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

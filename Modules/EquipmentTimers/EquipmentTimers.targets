@@ -5,64 +5,64 @@
        原 AssemblyInfo.cs、tests/**、bin/obj、artifacts、Thunderstore 一律不链接。
        本目录下的 *.cs 由 SDK 默认 glob 自动编译，避免重复链接。 -->
   <ItemGroup>
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\PluginInfo.cs" Link="Modules\EquipmentTimers\Legacy\PluginInfo.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\PluginInfo.cs" Link="Modules\EquipmentTimers\Legacy\PluginInfo.cs" />
 
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\AlarmDoorCall.cs" Link="Modules\EquipmentTimers\Legacy\Audio\AlarmDoorCall.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\AlarmDoorCallPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Audio\AlarmDoorCallPolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\CharacterVoice.cs" Link="Modules\EquipmentTimers\Legacy\Audio\CharacterVoice.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\ClipRetentionPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ClipRetentionPolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\MiniJson.cs" Link="Modules\EquipmentTimers\Legacy\Audio\MiniJson.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\ReadyCueAudience.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ReadyCueAudience.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\ReadySoundConfig.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ReadySoundConfig.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\ReadySoundPlayer.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ReadySoundPlayer.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Audio\WavDecoder.cs" Link="Modules\EquipmentTimers\Legacy\Audio\WavDecoder.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\AlarmDoorCall.cs" Link="Modules\EquipmentTimers\Legacy\Audio\AlarmDoorCall.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\AlarmDoorCallPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Audio\AlarmDoorCallPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\CharacterVoice.cs" Link="Modules\EquipmentTimers\Legacy\Audio\CharacterVoice.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\ClipRetentionPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ClipRetentionPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\MiniJson.cs" Link="Modules\EquipmentTimers\Legacy\Audio\MiniJson.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\ReadyCueAudience.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ReadyCueAudience.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\ReadySoundConfig.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ReadySoundConfig.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\ReadySoundPlayer.cs" Link="Modules\EquipmentTimers\Legacy\Audio\ReadySoundPlayer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Audio\WavDecoder.cs" Link="Modules\EquipmentTimers\Legacy\Audio\WavDecoder.cs" />
 
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\AnchorLatch.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\AnchorLatch.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\BoundedLog.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\BoundedLog.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\RepeatGate.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\RepeatGate.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\RowAdmission.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\RowAdmission.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\SlotGrace.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\SlotGrace.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\SlotReadDiagnostics.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\SlotReadDiagnostics.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\SurfaceSync.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\SurfaceSync.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Diagnostics\VisibilityPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\VisibilityPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\AnchorLatch.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\AnchorLatch.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\BoundedLog.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\BoundedLog.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\RepeatGate.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\RepeatGate.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\RowAdmission.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\RowAdmission.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\SlotGrace.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\SlotGrace.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\SlotReadDiagnostics.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\SlotReadDiagnostics.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\SurfaceSync.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\SurfaceSync.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Diagnostics\VisibilityPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Diagnostics\VisibilityPolicy.cs" />
 
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Game\GearSampler.cs" Link="Modules\EquipmentTimers\Legacy\Game\GearSampler.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Game\ResourceStationSource.cs" Link="Modules\EquipmentTimers\Legacy\Game\ResourceStationSource.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Game\GearSampler.cs" Link="Modules\EquipmentTimers\Legacy\Game\GearSampler.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Game\ResourceStationSource.cs" Link="Modules\EquipmentTimers\Legacy\Game\ResourceStationSource.cs" />
 
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Patches\AlarmDoorCallPatches.cs" Link="Modules\EquipmentTimers\Legacy\Patches\AlarmDoorCallPatches.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Patches\EquipmentTimerPatches.cs" Link="Modules\EquipmentTimers\Legacy\Patches\EquipmentTimerPatches.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Patches\StationRecallPatches.cs" Link="Modules\EquipmentTimers\Legacy\Patches\StationRecallPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Patches\AlarmDoorCallPatches.cs" Link="Modules\EquipmentTimers\Legacy\Patches\AlarmDoorCallPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Patches\EquipmentTimerPatches.cs" Link="Modules\EquipmentTimers\Legacy\Patches\EquipmentTimerPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Patches\StationRecallPatches.cs" Link="Modules\EquipmentTimers\Legacy\Patches\StationRecallPatches.cs" />
 
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\NativeRules.cs" Link="Modules\EquipmentTimers\Legacy\Timers\NativeRules.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\ReloadClock.cs" Link="Modules\EquipmentTimers\Legacy\Timers\ReloadClock.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\ScannerRechargePolicy.cs" Link="Modules\EquipmentTimers\Legacy\Timers\ScannerRechargePolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\SlotItemRules.cs" Link="Modules\EquipmentTimers\Legacy\Timers\SlotItemRules.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\StationStatus.cs" Link="Modules\EquipmentTimers\Legacy\Timers\StationStatus.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\TimerDisplayPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerDisplayPolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\TimerKind.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerKind.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\TimerKindRules.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerKindRules.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\TimerPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerPolicy.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\TimerRowView.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerRowView.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\TimerSample.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerSample.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Timers\TimerTracker.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerTracker.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\NativeRules.cs" Link="Modules\EquipmentTimers\Legacy\Timers\NativeRules.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\ReloadClock.cs" Link="Modules\EquipmentTimers\Legacy\Timers\ReloadClock.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\ScannerRechargePolicy.cs" Link="Modules\EquipmentTimers\Legacy\Timers\ScannerRechargePolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\SlotItemRules.cs" Link="Modules\EquipmentTimers\Legacy\Timers\SlotItemRules.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\StationStatus.cs" Link="Modules\EquipmentTimers\Legacy\Timers\StationStatus.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\TimerDisplayPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerDisplayPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\TimerKind.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerKind.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\TimerKindRules.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerKindRules.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\TimerPolicy.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\TimerRowView.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerRowView.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\TimerSample.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerSample.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Timers\TimerTracker.cs" Link="Modules\EquipmentTimers\Legacy\Timers\TimerTracker.cs" />
 
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\EquipmentTimerOverlay.cs" Link="Modules\EquipmentTimers\Legacy\Ui\EquipmentTimerOverlay.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\StationAimAssist.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationAimAssist.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\StationCardLayout.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationCardLayout.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\StationHudFont.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationHudFont.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\StationOverlay.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationOverlay.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\StationWorldAnchor.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationWorldAnchor.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\TimerColor.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerColor.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\TimerController.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerController.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\TimerLayout.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerLayout.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\TimerStyle.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerStyle.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Ui\TmpColumnProbe.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TmpColumnProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\EquipmentTimerOverlay.cs" Link="Modules\EquipmentTimers\Legacy\Ui\EquipmentTimerOverlay.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\StationAimAssist.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationAimAssist.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\StationCardLayout.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationCardLayout.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\StationHudFont.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationHudFont.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\StationOverlay.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationOverlay.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\StationWorldAnchor.cs" Link="Modules\EquipmentTimers\Legacy\Ui\StationWorldAnchor.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\TimerColor.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerColor.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\TimerController.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerController.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\TimerLayout.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerLayout.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\TimerStyle.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TimerStyle.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Ui\TmpColumnProbe.cs" Link="Modules\EquipmentTimers\Legacy\Ui\TmpColumnProbe.cs" />
   </ItemGroup>
 
   <!-- 原插件的只读数据资源：就绪提示音映射表与说明，随 HawCore.dll 输出到 Assets/Audio 下，
        与适配入口按程序集所在目录解析 <插件目录>/Assets/Audio/ready-sounds.json 的既有逻辑一致。 -->
   <ItemGroup>
-    <None Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Assets\Audio\ready-sounds.json" Link="Assets\Audio\ready-sounds.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(MSBuildThisFileDirectory)..\..\..\EquipmentTimers\Assets\Audio\README.txt" Link="Assets\Audio\README.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Assets\Audio\ready-sounds.json" Link="Assets\Audio\ready-sounds.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)..\..\Embedded\EquipmentTimers\Assets\Audio\README.txt" Link="Assets\Audio\README.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
