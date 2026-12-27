@@ -611,19 +611,24 @@ internal static class AmmoStationAdapter
                 return null;
             }
 
+            int trace = AmmoLog.TryDiagnosticEvent();
             if (!TryReadDefValues(stationInstance, out var effStd, out var effSp, out var upStd, out var upSp))
             {
+                if (trace != 0) AmmoLog.Trace(trace, $"station local skip=no-definition");
                 return null;
             }
 
             var rel = RelInPackReader(player);
             if (!rel.HasValue)
             {
+                if (trace != 0) AmmoLog.Trace(trace, $"station local skip=no-reserve");
                 return null;
             }
 
             var context = new StationSupplyContext(effStd, effSp, upStd, upSp, rel.Value.Standard, rel.Value.Special);
-            return AmmoStationTracker.Push(stationInstance, context);
+            var snapshot = AmmoStationTracker.Push(stationInstance, context);
+            if (trace != 0) AmmoLog.Trace(trace, $"station local snapshot={snapshot != null} efficiency={effStd:R}/{effSp:R} uplimit={upStd:R}/{upSp:R} reserve-rel={rel.Value.Standard:R}/{rel.Value.Special:R}");
+            return snapshot;
         }
         catch (Exception ex)
         {

@@ -240,6 +240,7 @@ internal sealed class TimerSlotRow
 
     private bool CreateLabel(TextMeshPro anchor, TimerStyle style)
     {
+        TimerPerfDiagnostics.Note(TimerPerfCounter.Create);
         GameObject owner = null;
         long createStart = Stopwatch.GetTimestamp();
         try
@@ -349,6 +350,7 @@ internal sealed class TimerSlotRow
     // DIFFERENT font asset, because another atlas means another glyph metric.
     private bool RebindAnchor(TextMeshPro anchor, TimerStyle style)
     {
+        TimerPerfDiagnostics.Note(TimerPerfCounter.Rebind);
         if (Label == null)
             return false;
 
@@ -690,6 +692,7 @@ internal sealed class TimerSlotRow
     {
         if (Label == null)
             return;
+        TimerPerfDiagnostics.Note(TimerPerfCounter.Mesh);
         // The first forced rebuild of a label is the one that generates its glyphs (and, for a glyph the
         // shared atlas has not seen yet, rasterises it). It is timed once, and the total appears on this
         // row's single visible-sample line, so the next session can split the entry frame by phase.
@@ -1396,7 +1399,8 @@ internal sealed class TimerSlotRow
     // which made the log look healthy while nothing was on screen.
     public string TakeVisibleSample(float now)
     {
-        if (Label == null || Anchor == null)
+        if (!VisibilityPolicy.VisibleSampleEligible(SampleLogged, _visibleSampleArmed, _shownAt, now)
+            || Label == null || Anchor == null)
             return null;
         if (!VisibilityPolicy.CanReportVisibleSample(
                 SampleLogged,

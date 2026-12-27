@@ -1,0 +1,19 @@
+#nullable disable warnings
+using UnityEngine;
+
+namespace HawReplayUI;
+
+public sealed class PickerCard
+{
+	public string Title = "";
+
+	public string Subtitle = "";
+
+	public Color? Accent;
+
+	public int Equipped;
+
+	public Sprite? Icon;
+
+	public Color? Swatch;
+}

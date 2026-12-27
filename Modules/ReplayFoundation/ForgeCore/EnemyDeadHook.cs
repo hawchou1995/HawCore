@@ -1,0 +1,35 @@
+#nullable disable warnings
+using System;
+using Enemies;
+using HarmonyLib;
+
+namespace HawReplayFoundation;
+
+[HarmonyPatch(typeof(EnemyAgent), "OnDead")]
+internal static class EnemyDeadHook
+{
+	[HarmonyPrefix]
+	[HarmonyPriority(800)]
+	private static void Before(EnemyAgent __instance)
+	{
+		GameHooks.EnemyDead.RunBefore(__instance);
+	}
+
+	[HarmonyPostfix]
+	[HarmonyPriority(0)]
+	private static void After(EnemyAgent __instance, bool __runOriginal)
+	{
+		GameHooks.EnemyDead.RunAfter(__instance, __runOriginal);
+	}
+
+	[HarmonyFinalizer]
+	[HarmonyPriority(0)]
+	private static Exception? Faulted(Exception? __exception, EnemyAgent __instance)
+	{
+		if (__exception != null)
+		{
+			GameHooks.EnemyDead.RunFaulted(__instance, __exception);
+		}
+		return __exception;
+	}
+}

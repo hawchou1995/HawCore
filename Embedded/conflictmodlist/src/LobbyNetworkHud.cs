@@ -100,7 +100,7 @@ internal sealed class LobbyNetworkHud
         catch {label.gameObject.SetActive(false); Object.Destroy(label.gameObject);s.Label=null;s.Plate=null;throw;}
     }
 
-    internal void Present(LobbyButtons buttons,Camera? camera)
+    internal void Present(LobbyButtons buttons,Camera? camera,LobbyPerfTrace? perf = null)
     {
         for(int i=0;i<seats.Length;i++)
         {
@@ -114,26 +114,43 @@ internal sealed class LobbyNetworkHud
                 // Do not paint a provisional fallback during the intro. If the fully opened page has no
                 // chip at all, use the reference mod's native row; losing a button must not lose the HUD.
                 if(!chip && !s.Bar.m_introDone && s.Label==null){State(s,i,"waiting-button-row");continue;}
-                if(s.Label==null)Attach(s,template!,i);
+                bool initial=s.Label==null;
+                if(initial)
+                {
+                    long attachStamp=perf?.Stamp()??0;
+                    perf?.Count(LobbyPerfCounter.Attach);
+                    try{Attach(s,template!,i);}
+                    finally{perf?.End(LobbyPerfPhase.Attach,attachStamp);}
+                }
                 var label=s.Label!; var rt=label.rectTransform;
                 if(s.Rendered!=s.Text)
                 {
+                    long measureStamp=perf?.Stamp()??0;
+                    perf?.Count(LobbyPerfCounter.Measure);
                     var styled=FieldTerminalTheme.Format(s.Text,i,s.Bot); label.text=styled;
                     var size=label.GetPreferredValues(styled); const float pad=FieldTerminalTheme.Pad;
                     rt.sizeDelta=new Vector2(Math.Max(1,size.x)+2*pad,Math.Max(1,size.y)+2*pad);
                     label.margin=new Vector4(pad,pad,pad,pad);
                     var plate=s.Plate!; var r=rt.sizeDelta; plate.localScale=new Vector3(r.x,r.y,1);plate.localPosition=new Vector3(r.x/2,r.y/2,0);
                     s.Rendered=s.Text;
+                    perf?.End(LobbyPerfPhase.Measure,measureStamp);
                 }
+                long positionStamp=perf?.Stamp()??0;
                 if(chip)
                 {
                     var world=owner!.TransformPoint(new Vector3(bounds.xMin,bounds.yMax,z));
                     var p=s.Root.InverseTransformPoint(world); float gap=2;
                     if(camera!=null){var v=camera.WorldToScreenPoint(world);var u=camera.WorldToScreenPoint(s.Root.TransformPoint(p+Vector3.up));float dy=u.y-v.y;if(v.z>0 && float.IsFinite(dy) && dy>.001f)gap=2/dy;}
-                    rt.localPosition=new Vector3(p.x,p.y+gap,p.z);
+                    bool written=LobbyNativeWrites.Position(rt,new Vector3(p.x,p.y+gap,p.z),initial);
+                    perf?.CountWrite(written);
                     s.HadChip=true;
                 }
-                else if(!s.HadChip && template!=null) rt.localPosition=HikariaLoadoutAnchor.Fallback(template,rt);
+                else if(!s.HadChip && template!=null)
+                {
+                    bool written=LobbyNativeWrites.Position(rt,HikariaLoadoutAnchor.Fallback(template,rt),initial);
+                    perf?.CountWrite(written);
+                }
+                perf?.End(LobbyPerfPhase.Position,positionStamp);
                 if(!label.gameObject.activeSelf) label.gameObject.SetActive(true);
                 var state=chip?"native-tmp/compare-row":s.HadChip?"native-tmp/retained-row":"native-tmp/reference-row";
                 if(s.State!=state)

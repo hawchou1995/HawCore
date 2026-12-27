@@ -17,6 +17,7 @@ namespace HawCore.SettingsUI;
 internal static class SettingsUiEntry
 {
     private const float Step = 80f;
+    private const string EntryObjectName = "HawCore.ModSettingsEntry";
 
     private static CM_PageSettings? observed;
     private static CM_PageSettings? page;
@@ -25,6 +26,7 @@ internal static class SettingsUiEntry
     private static Action<CM_PageSettings>? open;
     private static float reservedOffset = float.NaN;
     private static double nextAttemptAt;
+    private static double nextCursorCheckAt;
     private static bool nativeBlocked;
 
     internal static CM_PageSettings? Page => page;
@@ -79,10 +81,25 @@ internal static class SettingsUiEntry
         }
 
         if (page != null && !page.WasCollected && page.Pointer == current.Pointer &&
-            button != null && !button.WasCollected && button.gameObject.activeInHierarchy)
+            button != null && !button.WasCollected)
         {
-            if (!nativeBlocked) RegisterCursor(current);
-            return;
+            try
+            {
+                if (current.m_movingContentHolder != null && button.transform.IsChildOf(current.m_movingContentHolder))
+                {
+                    if (!button.gameObject.activeSelf) button.gameObject.SetActive(true);
+                    // The native page activation path registers immediately. Periodic fallback
+                    // verifies native list rebuilds without walking m_allItems on every frame.
+                    if (!nativeBlocked && Time.unscaledTime >= nextCursorCheckAt)
+                    {
+                        RegisterCursor(current);
+                        nextCursorCheckAt = Time.unscaledTime + 0.25;
+                    }
+                    return;
+                }
+            }
+            catch (Exception) { }
+            Detach();
         }
 
         double now = Time.unscaledTime;
@@ -108,6 +125,16 @@ internal static class SettingsUiEntry
             throw new InvalidOperationException("settings sidebar is not ready");
         }
 
+        // Native settings-page recreation can orphan the previous clone. Remove only our own
+        // exact named child before allocating a new one; no third-party buttons are touched.
+        foreach (var orphan in holder.GetComponentsInChildren<CM_Item>(true))
+        {
+            if (orphan == null || orphan.gameObject.name != EntryObjectName) continue;
+            orphan.gameObject.SetActive(false);
+            orphan.OnBtnPressCallback = null;
+            orphan.OnBtnHoverChanged = null;
+            UnityEngine.Object.Destroy(orphan.gameObject);
+        }
         float offset = current.m_subMenuItemOffset;
         var added = gui.AddRectComp(current.m_subMenuButtonPrefab, GuiAnchor.TopLeft, new Vector2(70f, offset), holder);
         if (added == null) throw new InvalidOperationException("settings sidebar prefab produced no rect component");
@@ -120,7 +147,7 @@ internal static class SettingsUiEntry
 
         try
         {
-            item.gameObject.name = "HawCore.ModSettingsEntry";
+            item.gameObject.name = EntryObjectName;
             item.SetScaleFactor(0.85f);
             item.UpdateColliderOffset();
             item.SetupCMItem();
@@ -241,21 +268,7 @@ internal static class SettingsUiEntry
         catch (Exception) { }
     }
 
-    private static void ReleaseBlock()
-    {
-        bool wasBlocked = nativeBlocked;
-        nativeBlocked = false;
-        var current = page;
-        if (!wasBlocked || current == null || current.WasCollected) return;
-        try
-        {
-            if (current.m_isActive && current.gameObject.activeInHierarchy)
-            {
-                RegisterCursor(current);
-            }
-        }
-        catch (Exception) { }
-    }
+    private static void ReleaseBlock() => RestoreNativeInput();
 
     internal static void Detach()
     {
@@ -266,6 +279,7 @@ internal static class SettingsUiEntry
         press = null;
         page = null;
         reservedOffset = float.NaN;
+        nextCursorCheckAt = 0;
 
         try
         {

@@ -65,6 +65,7 @@ internal static class Plugin
     internal static ConfigEntry<string> ReadyColor = null!;
     internal static ConfigEntry<float> NeutralAlpha = null!;
     internal static ConfigEntry<bool> VerboseLog = null!;
+    internal static ConfigEntry<bool> PerformanceTiming = null!;
 
     private static TimerPolicy _policy = TimerPolicy.Default();
     // 布局快照以纯数值缓存；UnityEngine.Color 只在 HUD 真正取用时才构造（离线测试宿主不加载 IL2CPP）。
@@ -232,6 +233,9 @@ internal static class Plugin
 
         VerboseLog = config.Bind(Debug, "详细日志", false,
             "把有界日志预算从 40 行提高到 400 行；仍不会逐帧记录。");
+        PerformanceTiming = config.Bind(Debug, "计时器分阶段耗时", false,
+            "默认关闭；只记录≥10ms 的计时器 Update，每次模块启用最多31条，仅用于分析耗时。");
+
 
         config.SettingChanged += (_, __) =>
         {

@@ -11,7 +11,11 @@ public sealed record ConflictPanelSnapshot(
     bool ShowAll,
     bool CollectionEmpty,
     bool FilterEmpty,
-    string Status);
+    string Status)
+{
+    public ModRow[] UnverifiedRows {get;init;}=Array.Empty<ModRow>();
+    public ModRow[] SingleRows {get;init;}=Array.Empty<ModRow>();
+}
 
 /// <summary>把真实的 PanelModel 视图模型映射为公开只读快照，供 HawCore.Tests/Conflict 驱动。</summary>
 public static class ConflictPanelView
@@ -35,6 +39,6 @@ public static class ConflictPanelView
             model.ShowAll,
             model.CollectionEmpty,
             model.FilterEmpty,
-            model.Status);
+            model.Status) { UnverifiedRows=model.Sections.Unverified, SingleRows=model.Sections.Singles };
     }
 }

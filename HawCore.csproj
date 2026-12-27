@@ -3,7 +3,7 @@
     <AssemblyName>HawCore</AssemblyName>
     <RootNamespace>HawCore</RootNamespace>
     <TargetFramework>net6.0</TargetFramework>
-    <LangVersion>10.0</LangVersion>
+    <LangVersion>12.0</LangVersion>
     <Nullable>enable</Nullable>
     <!-- 旧项目（conflictmodlist / StackProMax / DropItemEverywhere / ...）依赖 SDK 的隐式 using：
          它们只在自己的 csproj 里 enable，HawCore 主工程原先 disable 会让这些只读链接的源码缺
@@ -11,17 +11,17 @@
          之前担心的“与旧源码显式 using 冲突”在 C# 中并不构成错误（重复 using 合法）。 -->
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>1.1.8</Version>
-    <AssemblyVersion>1.1.8.0</AssemblyVersion>
-    <FileVersion>1.1.8.0</FileVersion>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Embedded/**;backups/**;artifacts/**;reports/**</DefaultItemExcludes>
+    <Version>1.3.16</Version>
+    <AssemblyVersion>1.3.16.0</AssemblyVersion>
+    <FileVersion>1.3.16.0</FileVersion>
     <GTFO_DIR Condition="'$(GTFO_DIR)' == ''">C:\Program Files (x86)\Steam\steamapps\common\GTFO</GTFO_DIR>
     <!-- Embedded/ 下的内置源目录由 Modules/*/*.targets 显式链接，避免 SDK 默认 glob 重复包含。 -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);Embedded/**</DefaultItemExcludes>
-    <!-- 本仓库本身是 Git 仓库；关闭 SDK 将提交哈希注入 InformationalVersion，保持与 1.1.8 发布版元数据一致。 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="HawCore.Tests" />
+    <InternalsVisibleTo Include="NativeSpectator" />
   </ItemGroup>
   <ItemGroup>
     <_HawCoreBepInEx Include="$(GTFO_DIR)\BepInEx\core\*.dll" Exclude="$(GTFO_DIR)\BepInEx\core\dobby.dll" />
@@ -29,6 +29,7 @@
     <Reference Include="@(_HawCoreBepInEx)">
       <Private>false</Private>
     </Reference>
+    <Reference Include="GTFO-API" HintPath="$(GTFO_API_DLL)" Private="false" />
   </ItemGroup>
   <!-- Each module domain owns Modules/<Domain>/*.targets (linked sources only; module-local .cs is
        compiled by the SDK default glob). Wildcard import with no matches is a no-op. -->

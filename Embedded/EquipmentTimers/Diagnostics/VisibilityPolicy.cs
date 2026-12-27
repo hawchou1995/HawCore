@@ -40,6 +40,16 @@ internal static class VisibilityPolicy
         return attempts < MaxMeshRetries;
     }
 
+    // Cheap time/state gate, intentionally evaluated before any IL2CPP visibility/mesh reads.
+    public static bool VisibleSampleEligible(bool alreadyReported, bool armed, float shownAt, float now)
+    {
+        if (alreadyReported || !armed)
+            return false;
+        if (float.IsNaN(now) || float.IsNaN(shownAt))
+            return false;
+        return !(now - shownAt < VisibleSampleDelay);
+    }
+
     public static bool CanReportVisibleSample(
         bool alreadyReported,
         bool armed,
@@ -49,11 +59,7 @@ internal static class VisibilityPolicy
         int characterCount,
         int vertexCount)
     {
-        if (alreadyReported || !armed)
-            return false;
-        if (float.IsNaN(now) || float.IsNaN(shownAt))
-            return false;
-        if (now - shownAt < VisibleSampleDelay)
+        if (!VisibleSampleEligible(alreadyReported, armed, shownAt, now))
             return false;
         if (!activeInHierarchy)
             return false;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using CellMenu;
@@ -29,6 +29,13 @@ internal enum SettingsUiItemKind
     EditorButton,
     EditorOption,
     KeyPrompt,
+    CustomEntry,
+    ProfileRoot,
+    ProfileRow,
+    ProfileInput,
+    ProfileButton,
+    ProfileChoice,
+    ProfileSearchHit,
 }
 
 internal sealed class SettingsUiItem
@@ -38,8 +45,14 @@ internal sealed class SettingsUiItem
     internal string Text = string.Empty;
     internal string SubText = string.Empty;
     internal string Key = string.Empty;
+    internal string Badge = string.Empty;
     internal int Index = -1;
     internal SettingsUiField? Field;
+    internal SettingsUiCustomEntry? CustomEntry;
+    internal SettingsUiProfileEntryModel? ProfileEntry;
+    internal SettingsUiProfileRowLayout ProfileRowLayout;
+    internal string ProfileValue = string.Empty;
+    internal SettingsUiProfileSearchHit? ProfileHit;
     internal SettingsUiTone Tone = SettingsUiTone.Neutral;
     internal bool Highlight;
     internal bool Primary;
@@ -168,6 +181,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     private void Tick()
     {
         if (!initialized) return;
+        SyncImeSession();
 
         var page = SettingsUiEntry.Page ?? pendingPage;
         if (page == null || page.WasCollected)
@@ -222,6 +236,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         editor.Cancel();
         CloseDropdown();
         ResetSearch();
+        ResetProfile();
         toast = string.Empty;
         toastError = false;
         draggingScroll = false;
@@ -237,6 +252,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     [HideFromIl2Cpp]
     private void CloseModal(bool restoreInput)
     {
+        EndImeSession();
         if (!open) return;
         open = false;
         openRequested = false;
@@ -244,6 +260,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         editor.Cancel();
         CloseDropdown();
         ResetSearch();
+        ResetProfile();
         nav.Close();
         toast = string.Empty;
         draggingScroll = false;
@@ -327,6 +344,11 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
             return;
         }
         CloseDropdown();
+        if (profileOpen && !search.IsActive)
+        {
+            ProfileBack();
+            return;
+        }
         if (search.IsActive)
         {
             ClearSearch();
@@ -360,10 +382,12 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     {
         var e = Event.current;
         if (e == null) return;
+        if (ime.SessionActive) SyncImeSession();
+        bool keyDown = e.type == EventType.KeyDown;
+        ObserveImeFrame(keyDown);
         // 只处理真正有语义的 IMGUI 事件：按键、绘制，以及有待结算的点击（BuildFrame 命中依赖最新布局）。
         // 其余事件（Layout/鼠标移动/滚轮等）不更新面板布局，避免每帧重复 BuildFrame。
         bool repaint = e.type == EventType.Repaint;
-        bool keyDown = e.type == EventType.KeyDown;
         if (!repaint && !keyDown && !pendingClick) return;
 
         // 首次绘制一次性分段计时：区分字体/样式初始化、布局与绘制各自的耗时；只在这一次记录，不逐帧打印。
@@ -380,6 +404,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         {
             case EventType.KeyDown:
                 HandleKeyDown(e);
+                SyncImeSession();
                 return;
             case EventType.Repaint:
                 Draw(e, NativePointer());
@@ -408,8 +433,11 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     [HideFromIl2Cpp]
     private void HandleKeyDown(Event e)
     {
+        ResetCaretBlink();
         var key = e.keyCode;
         var ch = e.character;
+        if (HandleImeKey(e)) return;
+        if (profileOpen && HandleProfileKey(e)) return;
         if (HandleDropdownKey(e)) return;
         if (editor.Active)
         {
@@ -444,6 +472,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                 e.Use();
                 return;
             }
+            if (TextShortcut(e, editor.SelectAll, () => editor.SelectedText, editor.Backspace)) return;
             if (key == KeyCode.Backspace) { editor.Backspace(); e.Use(); return; }
             if (key == KeyCode.Delete) { editor.Delete(); e.Use(); return; }
             if (key == KeyCode.LeftArrow) { editor.MoveLeft(); e.Use(); return; }
@@ -503,6 +532,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     [HideFromIl2Cpp]
     private void HandleMouseDown(Vector2 mouse)
     {
+        ResetTextDrag();
         if (HandleDropdownClick(mouse)) return;
         if (closeRect.Contains(mouse))
         {
@@ -541,9 +571,12 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                     case SettingsUiItemKind.EditorInput:
                     {
                         if (!editor.Active || editor.CapturingKey) return;
-                        float innerWidth = Math.Max(1f, item.Rect.width - EditorInputPadX * 2f);
-                        float textX = local.x - item.Rect.x - EditorInputPadX + editor.HorizontalOffset();
-                        editor.PlaceCursorFromLocalX(textX, MeasureEditorText, innerWidth);
+                        BeginTextDrag(TextTarget.Editor, new Rect(contentRect.x + item.Rect.x + EditorInputPadX, contentRect.y + item.Rect.y - nav.Scroll, Math.Max(1f,item.Rect.width-EditorInputPadX*2f), item.Rect.height), mouse);
+                        return;
+                    }
+                    case SettingsUiItemKind.ProfileInput:
+                    {
+                        BeginTextDrag(TextTarget.Profile, new Rect(contentRect.x+item.Rect.x+10f,contentRect.y+item.Rect.y-nav.Scroll+6f,Math.Max(1,item.Rect.width-20f),Math.Max(1,item.Rect.height-12f)),mouse,item.Highlight);
                         return;
                     }
                     default:
@@ -565,7 +598,14 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                kind == SettingsUiItemKind.EditorInput ||
                kind == SettingsUiItemKind.EditorButton ||
                kind == SettingsUiItemKind.EditorOption ||
-               kind == SettingsUiItemKind.KeyPrompt;
+               kind == SettingsUiItemKind.CustomEntry ||
+               kind == SettingsUiItemKind.KeyPrompt ||
+               kind == SettingsUiItemKind.ProfileRoot ||
+               kind == SettingsUiItemKind.ProfileRow ||
+               kind == SettingsUiItemKind.ProfileInput ||
+               kind == SettingsUiItemKind.ProfileButton ||
+               kind == SettingsUiItemKind.ProfileChoice ||
+               kind == SettingsUiItemKind.ProfileSearchHit;
     }
 
     // 绘制、横向跟随和点击定位共用同一个已加载中文字体的 GUIStyle 测宽。
@@ -584,6 +624,12 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     [HideFromIl2Cpp]
     private void Activate(SettingsUiItem item)
     {
+        if (item.Kind != SettingsUiItemKind.ProfileRoot && item.Kind != SettingsUiItemKind.ProfileRow &&
+            item.Kind != SettingsUiItemKind.ProfileInput && item.Kind != SettingsUiItemKind.ProfileButton &&
+            item.Kind != SettingsUiItemKind.ProfileChoice && item.Kind != SettingsUiItemKind.ProfileSearchHit)
+        {
+            profileOpen = false;
+        }
         switch (item.Kind)
         {
             case SettingsUiItemKind.Category:
@@ -685,6 +731,33 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
             case SettingsUiItemKind.KeyPrompt:
                 editor.StartKeyCapture();
                 return;
+            case SettingsUiItemKind.CustomEntry:
+                InvokeCustomEntry(item.CustomEntry, () => CloseModal(true));
+                return;
+            case SettingsUiItemKind.ProfileRoot:
+            case SettingsUiItemKind.ProfileRow:
+            case SettingsUiItemKind.ProfileInput:
+            case SettingsUiItemKind.ProfileButton:
+            case SettingsUiItemKind.ProfileChoice:
+            case SettingsUiItemKind.ProfileSearchHit:
+                ProfileActivate(item);
+                return;
+        }
+    }
+
+    // 入口回调：先执行面板关闭（恢复原生输入与光标），再执行外部回调；异常隔离并记入 HawSettings.Errors。
+    [HideFromIl2Cpp]
+    internal static void InvokeCustomEntry(SettingsUiCustomEntry? entry, Action? closePanel)
+    {
+        if (entry == null) return;
+        try { closePanel?.Invoke(); } catch (Exception) { }
+        try
+        {
+            entry.OnActivate();
+        }
+        catch (Exception ex)
+        {
+            HawSettings.ReportError($"[HawCore] settings entry '{entry.Id}' activate failed: {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -719,6 +792,12 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     private void BuildFrame()
     {
         SyncSearchEditing();
+        // Repair any stale panel flag before choosing the page to draw. A closed session has no profile page.
+        if (profileOpen && (profileSession == null || profileSession.Level == SettingsUiProfileLevel.Closed))
+        {
+            ResetProfile();
+            nav.GoRoot();
+        }
         float screenWidth = Mathf.Max(1, Screen.width);
         float screenHeight = Mathf.Max(1, Screen.height);
         float margin = screenWidth < 720f || screenHeight < 480f ? 10f : 32f;
@@ -739,7 +818,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         contentRect = new Rect(panelRect.x + SettingsUiTheme.Pad, contentTop, width - SettingsUiTheme.Pad * 2f, Mathf.Max(16f, contentHeight));
 
         // 搜索框固定在面包屑与滚动内容区之间、不随内容滚动；编辑器（含按键捕获）打开时让出位置与焦点。
-        showSearchBar = !editor.Active && contentBottom - contentTop >= SearchBarHeight + SearchBarGap + 16f;
+        showSearchBar = !editor.Active && !ProfileEditing && contentBottom - contentTop >= SearchBarHeight + SearchBarGap + 16f;
         if (showSearchBar)
         {
             LayoutSearchBar(contentRect.x, contentTop, contentRect.width);
@@ -752,11 +831,12 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         }
         closeRect = new Rect(panelRect.xMax - 82f, panelRect.y + 13f, 66f, 30f);
         backRect = new Rect(panelRect.x + SettingsUiTheme.Pad, crumbRect.y + 2f, 62f, crumbRect.height - 4f);
-        showBack = editor.Active || nav.Level != SettingsUiLevel.Root;
+        showBack = editor.Active || nav.Level != SettingsUiLevel.Root || profileOpen;
 
         nav.SetViewport(contentRect.height);
         BuildItems();
         nav.SetContentHeight(totalContentHeight);
+        ApplyPendingProfileScroll();
         ApplyPendingSearchScroll();
         SyncSearchMode();
 
@@ -789,6 +869,10 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         else if (search.IsActive)
         {
             BuildSearchItems(width, ref y);
+        }
+        else if (profileOpen)
+        {
+            BuildProfileItems(width, ref y);
         }
         else
         {
@@ -831,6 +915,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         float hintHeight = WrapHeight(SettingsUiStrings.RootHint, width, SettingsUiTheme.FontSmall);
         AddItem(SettingsUiItemKind.Hint, 0f, ref y, width, hintHeight, SettingsUiStrings.RootHint);
         y += 10f;
+        BuildProfileRootEntry(width, ref y);
 
         if (categories.Count == 0)
         {
@@ -865,6 +950,13 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         y += 10f;
 
         bool any = false;
+        var customEntries = SettingsUiCatalog.BuildCategoryEntries(nav.CategoryKey);
+        foreach (var customEntry in customEntries)
+        {
+            if (customEntry == null) continue;
+            any = true;
+            AddCustomEntryRow(customEntry, width, ref y);
+        }
         foreach (var view in modules)
         {
             if (!string.Equals(view.CategoryKey, nav.CategoryKey, StringComparison.Ordinal)) continue;
@@ -899,6 +991,13 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     }
 
     [HideFromIl2Cpp]
+    private void AddCustomEntryRow(SettingsUiCustomEntry entry, float width, ref float y)
+    {
+        items.Add(SettingsUiCatalog.CreateEntryItem(entry, width, y));
+        y += 74f;
+    }
+
+    [HideFromIl2Cpp]
     private void BuildModuleItems(float width, ref float y)
     {
         var view = FindModule(nav.ModuleId);
@@ -910,16 +1009,10 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
 
         AddItem(SettingsUiItemKind.Heading, 0f, ref y, width, 34f, view.Name);
         y += 4f;
-        var status = new SettingsUiItem
-        {
-            Kind = SettingsUiItemKind.Hint,
-            Rect = new Rect(0f, y, width, 26f),
-            Text = view.RuntimeLine,
-            Tone = view.Tone,
-            Highlight = false,
-        };
-        items.Add(status);
-        y += 30f;
+        var moduleHeader = SettingsUiModuleHeader.Create(view, width, y);
+        items.Add(moduleHeader.Status);
+        items.Add(moduleHeader.Toggle);
+        y = moduleHeader.NextY;
 
         if (view.Description.Length > 0)
         {
@@ -1136,6 +1229,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
 
     private void OnDestroy()
     {
+        EndImeSession();
         if (ownsReadableFont && readableFont != null) Destroy(readableFont);
         readableFont = null;
         ownsReadableFont = false;
@@ -1333,6 +1427,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         float crumbX = panelRect.x + SettingsUiTheme.Pad + (showBack ? 70f : 0f);
         var crumbs = nav.Breadcrumb(SettingsUiStrings.Title, FindModule(nav.ModuleId)?.Name ?? string.Empty);
         string crumbText = string.Join("  /  ", crumbs);
+        if (profileOpen) crumbText += ProfileCrumbSuffix();
         if (editor.Active) crumbText += "  /  " + SettingsUiStrings.EditCrumb;
         Text(new Rect(crumbX, crumbRect.y, panelRect.xMax - crumbX - SettingsUiTheme.Pad, crumbRect.height),
             crumbText, styleSmall, muted);
@@ -1351,6 +1446,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
             DrawItem(item, rect, hover, ink, quiet, muted, accent, border, surface, surfaceHover, selected);
         }
         GUI.EndGroup();
+        ApplyImeCandidatePosition();
 
         if (nav.MaxScroll > 0f)
         {
@@ -1361,7 +1457,8 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
 
         string footerHint = editor.Active
             ? (editor.CapturingKey ? SettingsUiStrings.KeyFooterHint : SettingsUiStrings.EditFooterHint)
-            : search.IsActive ? SearchFooterHint : SettingsUiStrings.BrowseFooterHint;
+            : search.IsActive ? SearchFooterHint
+            : profileOpen ? ProfileFooterHint : SettingsUiStrings.BrowseFooterHint;
         Text(new Rect(footerRect.x + SettingsUiTheme.PadLg, footerRect.y, footerRect.width - 220f, footerRect.height),
             footerHint, styleTiny, muted);
 
@@ -1373,7 +1470,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
 
         // 不透明面板会遮挡底层原生光标：只在面板打开、已聚焦、坐标有效、在面板内且系统光标不可见时，
         // 用与 hover/命中同一个 NativePointer 在所有面板元素之后（最上层）画自绘指针，避免双指针或错位。
-        if (DropdownOpen) DrawDropdown(mouse);
+        if (DropdownOpen) { profileTooltip.Clear(); DrawDropdown(mouse); }
         else DrawSettingTooltip(mouse);
         DrawCursor(mouse);
     }
@@ -1386,8 +1483,8 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         float x = mouse.x - panelRect.x;
         float y = mouse.y - panelRect.y;
         var hovered = HoveredItem(mouse);
-        bool iBeam = SettingsUiEditor.ShouldUseIBeam(hovered != null && hovered.Kind == SettingsUiItemKind.EditorInput,
-            editor.Active, editor.CapturingKey);
+        bool iBeam = SettingsUiEditor.ShouldUseIBeam(hovered != null && (hovered.Kind == SettingsUiItemKind.EditorInput || hovered.Kind == SettingsUiItemKind.ProfileInput),
+            editor.Active || (profileOpen && profileSession != null && profileSession.IsEditing), editor.CapturingKey);
         Color accent = ToColor(SettingsUiTheme.Accent);
         GUI.BeginGroup(panelRect);
         try
@@ -1479,6 +1576,16 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
             case SettingsUiItemKind.Field:
                 DrawCompactSetting(item, rect, hover);
                 break;
+            case SettingsUiItemKind.CustomEntry:
+            {
+                Fill(rect, hover ? surfaceHover : surface);
+                Border(rect, hover ? accent : border);
+                Text(new Rect(rect.x + 14f, rect.y + 4f, Math.Max(0f, rect.width - 150f), 29f), item.Text, styleBold, ink);
+                Text(new Rect(rect.x + 14f, rect.y + 33f, Math.Max(0f, rect.width - 150f), 27f), item.SubText, styleSmall, muted);
+                string actionLabel = item.CustomEntry?.ActionLabel ?? string.Empty;
+                Text(new Rect(rect.xMax - 126f, rect.y, 112f, rect.height), actionLabel, styleRight, accent);
+                break;
+            }
             case SettingsUiItemKind.EditorHeader:
                 Text(rect, item.Text, styleHeading, ink);
                 break;
@@ -1496,14 +1603,28 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                 {
                     float offset = editor.HorizontalOffset();
                     float caretX = -1f;
+                    string comp = editor.Active && !editor.CapturingKey ? ime.Composition : string.Empty;
+                    string text = item.Text;
                     if (editor.Active && !editor.CapturingKey)
                     {
                         caretX = editor.EnsureCaretVisible(innerWidth, MeasureEditorText);
                         offset = editor.HorizontalOffset();
+                        if (comp.Length > 0)
+                        {
+                            int cursor = Mathf.Clamp(editor.Cursor, 0, text.Length);
+                            string before = text.Substring(0, cursor) + comp;
+                            text = before + text.Substring(cursor);
+                            float compPrefix = MeasureEditorText(before);
+                            offset = Mathf.Max(0f, compPrefix - Math.Max(1f, innerWidth - 4f));
+                            caretX = compPrefix - offset;
+                            imeCandidateGuiPos = new Vector2(contentRect.x + clip.x + Mathf.Clamp(caretX, 0f, Math.Max(0f, innerWidth - 2f)),
+                                contentRect.y + clip.y + rect.height - 2f);
+                        }
                     }
-                    float textWidth = Math.Max(innerWidth, MeasureEditorText(item.Text) + 4f);
-                    Text(new Rect(-offset, 0f, textWidth, rect.height), item.Text, styleInput, ink);
-                    if (caretX >= 0f)
+                    float textWidth = Math.Max(innerWidth, MeasureEditorText(text) + 4f);
+                    if (editor.HasSelection && comp.Length == 0) DrawSelection(editor.Buffer,editor.SelectionStart,editor.SelectionEnd,offset,innerWidth,rect.height,MeasureEditorText,accent);
+                    Text(new Rect(-offset, 0f, textWidth, rect.height), text, styleInput, ink);
+                    if (caretX >= 0f && CaretVisible())
                     {
                         float x = Mathf.Clamp(caretX, 0f, Math.Max(0f, innerWidth - 2f));
                         Fill(new Rect(x, 9f, 2f, rect.height - 18f), accent);
@@ -1536,6 +1657,52 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                 Fill(rect, item.Highlight ? selected : hover ? surfaceHover : surface);
                 Border(rect, item.Highlight ? accent : hover ? accent : border);
                 Text(rect, item.Text, styleCenter, item.Highlight ? accent : ink);
+                break;
+            }
+            case SettingsUiItemKind.ProfileRoot:
+            {
+                Fill(rect, hover ? surfaceHover : surface);
+                Border(rect, hover ? accent : border);
+                Text(new Rect(rect.x + 14f, rect.y + 2f, rect.width - 130f, 29f), item.Text, styleBold, ink);
+                Text(new Rect(rect.x + 14f, rect.y + 31f, rect.width - 130f, 25f), item.SubText, styleSmall, muted);
+                Text(new Rect(rect.xMax - 110f, rect.y, 96f, rect.height), "进入", styleRight, accent);
+                break;
+            }
+            case SettingsUiItemKind.ProfileRow:
+            {
+                Fill(rect, item.Highlight ? selected : hover ? surfaceHover : surface);
+                Border(rect, item.Tone == SettingsUiTone.On ? accent : hover ? accent : border);
+                DrawProfileRowText(item, rect, ink, muted, accent);
+                break;
+            }
+            case SettingsUiItemKind.ProfileInput:
+            {
+                Fill(rect, ToColor(SettingsUiTheme.Base, 1f));
+                Border(rect, accent, 2f);
+                var inputRect = new Rect(rect.x + 10f, rect.y + 6f, Math.Max(0f, rect.width - 20f), Math.Max(0f, rect.height - 12f));
+                DrawProfileText(inputRect,item.Highlight,ink,accent);
+                break;
+            }
+            case SettingsUiItemKind.ProfileButton:
+            {
+                bool primary = item.Primary;
+                Fill(rect, primary ? (hover ? accent : ToColor(SettingsUiTheme.Accent, 0.9f)) : hover ? surfaceHover : surface);
+                Border(rect, primary ? accent : hover ? accent : border);
+                Text(rect, item.Text, styleCenter, primary ? ToColor(SettingsUiTheme.Base, 1f) : ink);
+                break;
+            }
+            case SettingsUiItemKind.ProfileChoice:
+            {
+                Fill(rect, item.Highlight ? selected : hover ? surfaceHover : surface);
+                Border(rect, item.Highlight ? accent : hover ? accent : border);
+                Text(new Rect(rect.x + 12f, rect.y, rect.width - 24f, rect.height), item.Text, styleSmall, item.Highlight ? accent : ink);
+                break;
+            }
+            case SettingsUiItemKind.ProfileSearchHit:
+            {
+                Fill(rect, hover ? surfaceHover : surface);
+                Border(rect, hover ? accent : border);
+                DrawProfileRowText(item, rect, ink, muted, accent);
                 break;
             }
         }

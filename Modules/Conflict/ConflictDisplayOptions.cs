@@ -7,7 +7,7 @@ public static class ConflictDisplayOptions
     public const string ShowMatchingModsKey = "显示版本一致的模组";
     public const bool ShowMatchingModsDefault = false;
     public const string ShowMatchingModsDescription =
-        "默认隐藏全队已加载且版本一致的模组。开启后，在版本差异表末尾单独显示这些模组。此项只影响本机显示，不影响互报与网络状态。";
+        "默认只显示已同步清单确认的版本或加载差异；启用则在差异后显示版本一致、版本未知和单份清单明细。未同步者不参与比较。本设置只影响本地显示，不影响互报或网络状态";
 
     // 旧版英文配置键（只读识别，不在新配置中重写）。
     public const string LegacySection = "Display";

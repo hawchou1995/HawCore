@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using CellMenu;
 using Il2CppInterop.Runtime.Attributes;
 using UnityEngine;
@@ -37,6 +37,7 @@ public sealed partial class SettingsUiBehaviour
     [HideFromIl2Cpp]
     private void ResetNativeInput(bool clearOwnership)
     {
+        profileTooltip.Clear();
         nativePress.Reset();
         nativeWheel.Reset();
         nativeFrame = -1;
@@ -44,6 +45,7 @@ public sealed partial class SettingsUiBehaviour
         draggingScroll = false;
         nativeDown = false;
         pendingClick = false;
+        ResetTextDrag();
         if (clearOwnership) nativeOwner.Clear();
     }
 
@@ -74,6 +76,7 @@ public sealed partial class SettingsUiBehaviour
             // 失活：清归属与采样，并解除页绑定，下一次激活按新页重新复位绑定。
             ResetNativeInput(true);
             search.Blur();
+            EndImeSession();
             CloseDropdown();
             nativePagePtr = IntPtr.Zero;
             nativeFrame = frame;
@@ -105,6 +108,7 @@ public sealed partial class SettingsUiBehaviour
             // 失焦：清归属、按压边沿与采样，解除页绑定；重新聚焦后重新采样。搜索焦点与弹出层一并退出。
             ResetNativeInput(true);
             search.Blur();
+            EndImeSession();
             CloseDropdown();
             nativePagePtr = IntPtr.Zero;
             return;
@@ -134,6 +138,8 @@ public sealed partial class SettingsUiBehaviour
             if (nativeOwner.Armed && now - nativeOwner.ArmedAt > SettingsPressOwnership.MaxSeconds) nativeOwner.Clear();
         }
         if (pendingClick && nativeCursor.Valid && panelRect.width > 0f) ApplyPendingClick();
+        if (nativeDown && nativeCursor.Valid) DriveTextDrag(NativePointer());
+        else ResetTextDrag();
 
         // 拖拽滚动条：按住期间用同一份光标坐标持续更新。
         if (draggingScroll)
@@ -153,6 +159,8 @@ public sealed partial class SettingsUiBehaviour
                 Mathf.Max(SettingsUiTheme.RowHeight, nav.MaxScroll));
             if (delta != 0f && !HandleDropdownWheel(delta))
             {
+                if(TryProfileTooltipWheel(delta,NativePointer())) return;
+                profileTooltip.Clear();
                 float before = nav.Scroll;
                 nav.ScrollBy(delta);
                 if (nav.Scroll != before)

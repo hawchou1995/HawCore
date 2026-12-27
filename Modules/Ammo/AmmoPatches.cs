@@ -26,6 +26,7 @@ internal sealed class BalanceRestoreState
     public bool HasStandardSlot;
     public bool HasSpecialSlot;
     public bool Restored;
+    public int DiagnosticEvent;
 }
 
 internal static class AmmoPatches
@@ -127,7 +128,7 @@ internal static class AmmoPatches
             stationPatched = StationPatchInstaller(current);
             if (stationPatched)
             {
-                AmmoLog.Info("已为 Fusion 弹药站安装可选反射补丁（" + reason + "）：补齐预裁剪损失的补给量。");
+                AmmoLog.Info("已发现 LEGACY/Fusion 弹药站并安装可选补丁（" + reason + "）：仅主机本人使用时处理预裁剪；客机及远端玩家无此能力。");
             }
         }
         catch (Exception ex)
@@ -165,6 +166,7 @@ internal static class AmmoPatches
         }
 
         BalanceRestoreState? state = null;
+        int trace = 0;
         try
         {
             if (IsHikariaOriginalPatchActive())
@@ -175,6 +177,20 @@ internal static class AmmoPatches
                     AmmoLog.WarnOnce("检测到 Hikaria 同类 ReceiveAmmoGiveFix 补丁，本机接收端修复退让以避免重复补给。");
                 }
 
+                if (AmmoLog.DiagnosticEnabled)
+                {
+                    // Resolve only for diagnostic local attribution; keep old early-return behavior.
+                    try
+                    {
+                        var otherTarget = __0.targetPlayer;
+                        if (otherTarget.TryGetPlayer(out SNet_Player? other) && other != null && other.IsLocal)
+                        {
+                            int delegated = AmmoLog.TryDiagnosticEvent();
+                            if (delegated != 0) AmmoLog.Trace(delegated, $"receive local skip=hikaria-active");
+                        }
+                    }
+                    catch { }
+                }
                 gate.Exit();
                 return;
             }
@@ -186,9 +202,11 @@ internal static class AmmoPatches
                 return;
             }
 
+            trace = AmmoLog.TryDiagnosticEvent();
             var backpack = PlayerBackpackManager.LocalBackpack;
             if (backpack == null)
             {
+                if (trace != 0) AmmoLog.Trace(trace, $"receive local skip=no-backpack");
                 gate.Exit();
                 return;
             }
@@ -196,6 +214,7 @@ internal static class AmmoPatches
             var storage = backpack.AmmoStorage;
             if (storage == null)
             {
+                if (trace != 0) AmmoLog.Trace(trace, $"receive local skip=no-storage");
                 gate.Exit();
                 return;
             }
@@ -204,6 +223,7 @@ internal static class AmmoPatches
             var specialAmmo = storage.SpecialAmmo;
             if (standardAmmo == null || specialAmmo == null)
             {
+                if (trace != 0) AmmoLog.Trace(trace, $"receive local skip=no-ammo-pools");
                 gate.Exit();
                 return;
             }
@@ -218,6 +238,7 @@ internal static class AmmoPatches
             var playerData = GameDataBlockBase<PlayerDataBlock>.GetBlock(1u);
             if (playerData == null)
             {
+                if (trace != 0) AmmoLog.Trace(trace, $"receive local skip=no-player-data");
                 gate.Exit();
                 return;
             }
@@ -241,7 +262,8 @@ internal static class AmmoPatches
                 StandardOriginalCap = standardAmmo.AmmoMaxCap,
                 SpecialOriginalCap = specialAmmo.AmmoMaxCap,
                 HasStandardSlot = hasItem1,
-                HasSpecialSlot = hasItem2
+                HasSpecialSlot = hasItem2,
+                DiagnosticEvent = trace
             };
 
             if (hasItem1 && result.StandardMaxCapDelta != 0f)
@@ -262,11 +284,17 @@ internal static class AmmoPatches
                 __0.ammoSpecialRel = result.SpecialRel;
             }
 
+            if (trace != 0)
+            {
+                AmmoLog.Trace(trace, $"receive local apply slots={standardState.HasWeapon}/{specialState.HasWeapon} reserve={standardState.AmmoInPack:R}/{specialState.AmmoInPack:R} cap={state.StandardOriginalCap:R}/{state.SpecialOriginalCap:R} clip={standardState.Clip}/{standardState.ClipSize},{specialState.Clip}/{specialState.ClipSize} pool={input.StandardPoolMaxCap:R}/{input.SpecialPoolMaxCap:R} rel-before={input.StandardRel:R}/{input.SpecialRel:R} rel-after={result.StandardRel:R}/{result.SpecialRel:R} temp-delta={result.StandardMaxCapDelta:R}/{result.SpecialMaxCapDelta:R} surplus={result.StandardSurplus:R}/{result.SpecialSurplus:R} changed={result.Changed}");
+            }
+
             // ClassRel is deliberately left untouched (result.ClassRel == __0.ammoClassRel).
             __state = state;
         }
         catch (Exception ex)
         {
+            if (trace != 0) AmmoLog.Trace(trace, $"receive local skip=prefix-error");
             AmmoLog.ErrorOnce("ReceiveAmmoGive prefix failed: " + ex.GetType().Name + ": " + ex.Message);
             if (state != null)
             {
@@ -303,6 +331,19 @@ internal static class AmmoPatches
         // static initialization and would throw before the runtime exists (e.g. early startup/tests).
         if (!ReferenceEquals(__0, null) || ReferenceEquals(__instance, null))
         {
+            if (AmmoLog.DiagnosticEnabled && !ReferenceEquals(__instance, null))
+            {
+                try
+                {
+                    var owner = __instance.Owner;
+                    if (!ReferenceEquals(owner, null) && owner.IsLocal)
+                    {
+                        int packTrace = AmmoLog.TryDiagnosticEvent();
+                        if (packTrace != 0) AmmoLog.Trace(packTrace, $"give local pack rel={__1:R}/{__2:R}; sender pass-through");
+                    }
+                }
+                catch { }
+            }
             return;
         }
 
@@ -322,6 +363,7 @@ internal static class AmmoPatches
                 return;
             }
 
+            int stationTrace = AmmoLog.TryDiagnosticEvent();
             // Fusion may load after this module (or after a map load); retry the optional station
             // patch here on the main thread while a local ammo station call is going through.
             TryEnsureStationPatched("运行时重试");
@@ -329,6 +371,7 @@ internal static class AmmoPatches
             var maybeContext = AmmoStationAdapter.TryTakeContext(__instance);
             if (!maybeContext.HasValue)
             {
+                if (stationTrace != 0) AmmoLog.Trace(stationTrace, $"give local giver-null skip=no-station-context rel={__1:R}/{__2:R}");
                 return;
             }
 
@@ -336,6 +379,7 @@ internal static class AmmoPatches
                 maybeContext,
                 __1,
                 __2);
+            if (stationTrace != 0) AmmoLog.Trace(stationTrace, $"give local station rel-before={__1:R}/{__2:R} rel-after={result.StandardRel:R}/{result.SpecialRel:R} moved={result.StandardTransferred:R}/{result.SpecialTransferred:R} changed={result.Changed}");
             if (!result.Changed)
             {
                 return;
@@ -547,6 +591,16 @@ internal static class AmmoPatches
         }
         finally
         {
+            if (state.DiagnosticEvent != 0)
+            {
+                try
+                {
+                    var std = state.StandardAmmo?.AmmoMaxCap;
+                    var sp = state.SpecialAmmo?.AmmoMaxCap;
+                    AmmoLog.Trace(state.DiagnosticEvent, $"receive local restore cap-now={std:R}/{sp:R} original={state.StandardOriginalCap:R}/{state.SpecialOriginalCap:R} verified={std == state.StandardOriginalCap && sp == state.SpecialOriginalCap} reserve-now={state.StandardAmmo?.AmmoInPack:R}/{state.SpecialAmmo?.AmmoInPack:R}");
+                }
+                catch { /* A diagnostic read failure must never interfere with gate cleanup. */ }
+            }
             state.Gate.Exit();
         }
     }

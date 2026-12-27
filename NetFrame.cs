@@ -126,9 +126,12 @@ public static class HawHandshakeWire
     }
 
     public static MessageEnvelope AckEnvelope(HandshakeAck ack, string round, string sender, long seq)
+        => AckEnvelope(ack, round, sender, seq, 0L);
+
+    internal static MessageEnvelope AckEnvelope(HandshakeAck ack, string round, string sender, long seq, long sessionToken)
         => new MessageEnvelope(Protocol.Version, Protocol.HawCoreNamespace, AckType,
-            round ?? string.Empty, sender ?? string.Empty, seq, 0,
-            Encoding.UTF8.GetBytes((ack.Accepted ? "1" : "0") + "" + ack.Major + "" + ack.Minor + "" + (ack.Round ?? string.Empty) + "" + (ack.Sender ?? string.Empty)));
+            round ?? string.Empty, sender ?? string.Empty, seq, sessionToken,
+            Encoding.UTF8.GetBytes((ack.Accepted ? "1" : "0") + (char)31 + ack.Major + (char)31 + ack.Minor + (char)31 + (ack.Round ?? string.Empty) + (char)31 + (ack.Sender ?? string.Empty)));
 
     public static bool TryReadAck(MessageEnvelope envelope, out HandshakeAck ack)
     {

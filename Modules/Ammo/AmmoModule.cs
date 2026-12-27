@@ -22,8 +22,8 @@ public sealed class ReceiveAmmoGiveFixRegistrar : IHawModule
             "ReceiveAmmoGiveFix",
             "弹药补给修复（ReceiveAmmoGiveFix）",
             "修复",
-            "修复弹药补给溢出：把某一武器槽多出的补给量转给另一槽，并修复 Fusion 地图弹药站按地图上限预裁剪导致的补给丢失。"
-            + "只作用于本机玩家；检测到 Hikaria.Core 同类修复时自动退让，避免重复补给。",
+            "修复本地收到的弹药补给溢出：将某一武器槽多出的补给份额转给另一槽。LEGACY/Fusion 地图弹药站的预裁剪修复仅限主机本人；客机不能恢复主机已裁掉的份额。"
+            + "不修改远端玩家，不增加额外站配额；检测到 Hikaria.Core 同类接收修复时自动退让，避免重复补给。",
             defaultEnabled: true,
             restartRequired: false);
 

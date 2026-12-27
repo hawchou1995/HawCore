@@ -155,6 +155,31 @@ public static class HawChinese
     // 同名键在不同模块/章节语义不同，先查表。
     private static readonly Dictionary<string, string> ModuleSectionKeys = BuildDictionary(new()
     {
+        // MagicRinObserverCompat 的全部英文绑定键，保持原始配置值与模板占位不变。
+        [KeyOf("MagicRinObserverCompat", "通用设置", "Language")] = "播报语言",
+        [KeyOf("MagicRinObserverCompat", "敌人惊醒设置", "EnemyWakeup")] = "启用敌人惊醒播报",
+        [KeyOf("MagicRinObserverCompat", "敌人惊醒设置", "EnemyWakeupText")] = "敌人惊醒播报模板",
+        [KeyOf("MagicRinObserverCompat", "队友伤害设置", "FriendlyFire")] = "启用队友伤害播报",
+        [KeyOf("MagicRinObserverCompat", "队友伤害设置", "FriendlyFireBulletText")] = "友军枪击伤害播报模板",
+        [KeyOf("MagicRinObserverCompat", "队友伤害设置", "FriendlyFireExplosionText")] = "爆炸友伤播报模板",
+        [KeyOf("MagicRinObserverCompat", "资源使用设置", "GiveResource")] = "启用资源使用播报",
+        [KeyOf("MagicRinObserverCompat", "资源使用设置", "GiveResourceHealthText")] = "医疗包使用播报模板",
+        [KeyOf("MagicRinObserverCompat", "资源使用设置", "GiveResourceAmmoText")] = "弹药包使用播报模板",
+        [KeyOf("MagicRinObserverCompat", "资源使用设置", "GiveResourceDisinfectionText")] = "消毒包使用播报模板",
+        [KeyOf("MagicRinObserverCompat", "玩家摔倒设置", "PlayerSlip")] = "启用摔落伤害播报",
+        [KeyOf("MagicRinObserverCompat", "玩家摔倒设置", "PlayerSlipText")] = "摔落伤害播报模板",
+        [KeyOf("MagicRinObserverCompat", "玩家受到攻击设置", "PouncerConsume")] = "启用大狗吞食玩家播报",
+        [KeyOf("MagicRinObserverCompat", "玩家受到攻击设置", "PouncerConsumeText")] = "大狗吞食玩家播报模板",
+        [KeyOf("MagicRinObserverCompat", "敌人受到伤害设置", "EnemyUnderAttackKillTimer")] = "启用敌人击杀计时播报",
+        [KeyOf("MagicRinObserverCompat", "敌人受到伤害设置", "EnemyUnderAttackKillTimerText")] = "敌人击杀计时播报模板",
+        [KeyOf("MagicRinObserverCompat", "安全门设置", "DoorState")] = "启用安全门状态播报",
+        [KeyOf("MagicRinObserverCompat", "安全门设置", "DoorStateSecurityDoorOpenedText")] = "安全门开启播报模板",
+        [KeyOf("MagicRinObserverCompat", "安全门设置", "DoorStateSecurityDoorClosedText")] = "安全门关闭播报模板",
+        [KeyOf("MagicRinObserverCompat", "安全门设置", "DoorStateSecurityDoorActivatedText")] = "安全门激活播报模板",
+        [KeyOf("MagicRinObserverCompat", "安全门设置", "DoorStateSecurityDoorOpenedByPlayerText")] = "玩家开启安全门播报模板",
+        [KeyOf("MagicRinObserverCompat", "安全门设置", "DoorStateSecurityDoorClosedByPlayerText")] = "玩家关闭安全门播报模板",
+        [KeyOf("MagicRinObserverCompat", "安全门设置", "DoorStateSecurityDoorActivatedByPlayerText")] = "玩家激活安全门播报模板",
+
         // CyberScouts：General/Enabled 是触须配色开关，Glow/Enabled 才是渲染发光。
         [KeyOf(ModuleCyberScouts, "General", "Enabled")] = "启用触须配色",
         [KeyOf(ModuleCyberScouts, "Glow", "Enabled")] = "渲染发光",
@@ -501,6 +526,8 @@ public static class HawChinese
 
     private static readonly Dictionary<string, string> GenericOptions = BuildDictionary(new()
     {
+        ["zh_CN"] = "简体中文",
+        ["en_US"] = "英语",
         // CyberScouts / 旧版枚举。
         ["Fixed"] = "固定",
         ["Random"] = "随机",

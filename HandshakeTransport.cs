@@ -19,10 +19,14 @@ public sealed class HandshakeTransport
 {
     public const double DefaultTimeoutSeconds = 10.0;
 
-    private readonly HawHandshakeSession session;
+    private HawHandshakeSession session;
+    private readonly HawVersion localVersion;
+    private readonly Dictionary<string, HawHandshakeSession> hostSessions = new(StringComparer.Ordinal);
+    private readonly Func<string, bool>? senderValidator;
     private readonly string localSender;
     private readonly Action<string>? log;
     private readonly HandshakeBinding? binding;
+    private readonly Func<long>? hostSessionTokenProvider;
     private IHawTransport transport;
     private string round;
     private long seq;
@@ -31,6 +35,15 @@ public sealed class HandshakeTransport
     private bool senderAware;
 
     public HandshakeTransport(IHawTransport transport, HawVersion local, bool isHost, string localSender, string round, Action<string>? log, HandshakeBinding? binding = null)
+        : this(transport, local, isHost, localSender, round, log, binding, null)
+    {
+    }
+    public HandshakeTransport(IHawTransport transport, HawVersion local, bool isHost, string localSender, string round, Action<string>? log, HandshakeBinding? binding, Func<string, bool>? senderValidator)
+        : this(transport, local, isHost, localSender, round, log, binding, senderValidator, null)
+    {
+    }
+
+    internal HandshakeTransport(IHawTransport transport, HawVersion local, bool isHost, string localSender, string round, Action<string>? log, HandshakeBinding? binding, Func<string, bool>? senderValidator, Func<long>? hostSessionTokenProvider)
     {
         if (transport == null)
         {
@@ -41,6 +54,9 @@ public sealed class HandshakeTransport
         this.round = round ?? string.Empty;
         this.log = log;
         this.binding = binding;
+        this.senderValidator = senderValidator;
+        this.hostSessionTokenProvider = hostSessionTokenProvider;
+        localVersion = local;
         session = new HawHandshakeSession(local, isHost);
         IsHost = isHost;
         Attach(transport);
@@ -50,7 +66,31 @@ public sealed class HandshakeTransport
 
     public HandshakeTransportState State { get; private set; } = HandshakeTransportState.Idle;
 
+    public string? SendTarget { get; set; }
+
+    private readonly HashSet<string> readyPeers = new(StringComparer.Ordinal);
+
+    public IReadOnlyCollection<string> ReadyPeers => readyPeers;
+
     public HawVersion? NegotiatedVersion => session.NegotiatedVersion;
+
+    // Only Ready peers that negotiated the optional kill-sync minor receive kill events.
+    internal bool SupportsHostKills(string sender) =>
+        readyPeers.Contains(sender)
+        && hostSessions.TryGetValue(sender, out var peer)
+        && peer != null
+        && Protocol.SupportsHostKills(peer.NegotiatedVersion?.Minor ?? 0);
+
+    internal IReadOnlyCollection<string> KillReadyPeers
+    {
+        get
+        {
+            var list = new List<string>();
+            foreach (var sender in readyPeers)
+                if (SupportsHostKills(sender)) list.Add(sender);
+            return list;
+        }
+    }
 
     public bool StartClient(double now)
     {
@@ -60,9 +100,14 @@ public sealed class HandshakeTransport
         }
 
         var hello = session.Begin(localSender);
+        if (localVersion.Minor >= Protocol.KillOptionalMinor)
+        {
+            hello = hello with { Minors = new[] { Protocol.Minor, Protocol.KillOptionalMinor } };
+        }
         State = HandshakeTransportState.AwaitingAck;
         phaseStartedAt = now;
-        transport.Send(HawHandshakeWire.HelloEnvelope(hello, round, localSender, ++seq));
+        HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeHelloSent);
+        SendTo(HawHandshakeWire.HelloEnvelope(hello, round, localSender, ++seq), SendTarget);
         return true;
     }
 
@@ -79,23 +124,27 @@ public sealed class HandshakeTransport
         if (now - phaseStartedAt > DefaultTimeoutSeconds)
         {
             State = HandshakeTransportState.TimedOut;
+            HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeTimedOut);
             Notify();
-            log?.Invoke($"[HawCore] handshake timed out after {now - phaseStartedAt:0.##}s; falling back to local mode.");
+            HawNetDiagnostics.Log($"handshake timed out after {now - phaseStartedAt:0.##}s; " +
+                $"falling back to local mode (total={HawNetDiagnostics.Count(ref HawNetDiagnostics.HandshakeTimedOut)})", log);
         }
     }
 
     // Restarts this endpoint with a fresh session and sequence, keeping the current transport.
     // Used after a rejection/timeout or when a new round starts.
-    internal void Reset(string? newRound = null)
+    internal void Reset(string? newRound = null, bool retireSessionToken = true)
     {
         Detach();
         ResetSession();
         if (newRound != null)
         {
+            bool roundChanged = !string.Equals(round, newRound, StringComparison.Ordinal);
             round = newRound;
+            retireSessionToken |= roundChanged;
         }
         Attach(transport);
-        binding?.Reset();
+        binding?.Reset(retireSessionToken);
     }
 
     // Detaches the old transport subscription before attaching the replacement, so a replaced
@@ -124,10 +173,22 @@ public sealed class HandshakeTransport
 
     private void ResetSession()
     {
-        session.Reset();
+        session = new HawHandshakeSession(localVersion, IsHost);
+        hostSessions.Clear();
+        readyPeers.Clear();
         State = HandshakeTransportState.Idle;
         seq = 0;
         phaseStartedAt = double.NaN;
+    }
+
+    private void SendTo(MessageEnvelope envelope, string? target)
+    {
+        if (!string.IsNullOrWhiteSpace(target) && transport is SnetTransport snet)
+        {
+            snet.SendTo(envelope, new[] { target });
+            return;
+        }
+        transport.Send(envelope);
     }
 
     private void Attach(IHawTransport next)
@@ -173,9 +234,12 @@ public sealed class HandshakeTransport
         // envelope sender must also be the physical SNet sender that delivered the frame.
         if (!string.Equals(envelope.Round, round, StringComparison.Ordinal)
             || string.IsNullOrWhiteSpace(envelope.Sender)
-            || (messagerID.HasValue && !HawSenderIdentity.Matches(envelope.Sender, messagerID.Value)))
+            || (messagerID.HasValue && !HawSenderIdentity.Matches(envelope.Sender, messagerID.Value))
+            || (senderValidator != null && !senderValidator(envelope.Sender)))
         {
-            log?.Invoke("[HawCore] handshake message ignored: outer round/sender mismatch.");
+            HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeIgnored);
+            HawNetDiagnostics.Log($"handshake message ignored: outer round/sender mismatch " +
+                $"(total={HawNetDiagnostics.Count(ref HawNetDiagnostics.HandshakeIgnored)})", log);
             return;
         }
 
@@ -188,12 +252,25 @@ public sealed class HandshakeTransport
                     if (HawHandshakeWire.TryReadHello(envelope, out var hello)
                         && string.Equals(hello.Sender, envelope.Sender, StringComparison.Ordinal))
                     {
+                        HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeHelloReceived);
+                        if (!hostSessions.TryGetValue(envelope.Sender, out var peer) || peer == null)
+                        {
+                            peer = new HawHandshakeSession(localVersion, true);
+                            hostSessions[envelope.Sender] = peer;
+                        }
+                        readyPeers.Remove(envelope.Sender);
+                        session = peer;
                         var ack = session.ReceiveHello(hello, round, localSender);
                         State = ack.Accepted ? HandshakeTransportState.AwaitingReady : HandshakeTransportState.Rejected;
-                        transport.Send(HawHandshakeWire.AckEnvelope(ack, round, localSender, ++seq));
+                        if (!ack.Accepted) HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeRejected);
+                        long ackToken = ack.Accepted && Protocol.SupportsHostKills(ack.Minor)
+                            ? (hostSessionTokenProvider?.Invoke() ?? 0L)
+                            : 0L;
+                        SendTo(HawHandshakeWire.AckEnvelope(ack, round, localSender, ++seq, ackToken), envelope.Sender);
                     }
                     break;
                 case HawHandshakeWire.AckType when !IsHost:
+                    if (session.Phase != HandshakePhase.AwaitingAck) break;
                     // ACK payload echoes host round + host sender, exactly like the envelope header.
                     if (HawHandshakeWire.TryReadAck(envelope, out var ackValue)
                         && string.Equals(ackValue.Round, envelope.Round, StringComparison.Ordinal)
@@ -202,11 +279,18 @@ public sealed class HandshakeTransport
                         if (session.ReceiveAck(ackValue, localSender, out var ready))
                         {
                             State = HandshakeTransportState.Ready;
-                            transport.Send(HawHandshakeWire.ReadyEnvelope(ready, round, localSender, ++seq));
+                            HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeAckAccepted);
+                            if (Protocol.SupportsHostKills(session.NegotiatedVersion?.Minor ?? 0)
+                                && envelope.Ack != 0L)
+                            {
+                                binding?.ApplyHostSessionToken(round, envelope.Sender, envelope.Ack);
+                            }
+                            SendTo(HawHandshakeWire.ReadyEnvelope(ready, round, localSender, ++seq), SendTarget);
                         }
                         else
                         {
                             State = HandshakeTransportState.Rejected;
+                            HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeRejected);
                         }
                     }
                     break;
@@ -214,9 +298,22 @@ public sealed class HandshakeTransport
                     // READY payload echoes client round + client sender, exactly like the envelope header.
                     if (HawHandshakeWire.TryReadReady(envelope, out var readyValue)
                         && string.Equals(readyValue.Round, envelope.Round, StringComparison.Ordinal)
-                        && string.Equals(readyValue.Sender, envelope.Sender, StringComparison.Ordinal))
+                        && string.Equals(readyValue.Sender, envelope.Sender, StringComparison.Ordinal)
+                        && hostSessions.TryGetValue(envelope.Sender, out var readySession) && readySession != null)
                     {
-                        State = session.ReceiveReady(readyValue) ? HandshakeTransportState.Ready : HandshakeTransportState.Rejected;
+                        session = readySession;
+                        if (session.ReceiveReady(readyValue))
+                        {
+                            State = HandshakeTransportState.Ready;
+                            readyPeers.Add(envelope.Sender);
+                            HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeReadyAccepted);
+                        }
+                        else
+                        {
+                            State = HandshakeTransportState.Rejected;
+                            readyPeers.Remove(envelope.Sender);
+                            HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeRejected);
+                        }
                     }
                     break;
             }
@@ -224,7 +321,8 @@ public sealed class HandshakeTransport
         catch (Exception error)
         {
             State = HandshakeTransportState.Rejected;
-            log?.Invoke("[HawCore] handshake message failed: " + error.GetType().Name);
+            HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeRejected);
+            HawNetDiagnostics.Log("handshake message failed: " + error.GetType().Name, log);
         }
         if (State != before)
         {
@@ -237,7 +335,7 @@ public sealed class HandshakeTransport
         if (binding == null) return;
         if (State == HandshakeTransportState.Ready || State == HandshakeTransportState.Rejected || State == HandshakeTransportState.TimedOut)
         {
-            binding.Apply(State, round, session.RemoteSender ?? string.Empty);
+            binding.Apply(State, round, session.RemoteSender ?? string.Empty, NegotiatedVersion);
         }
     }
 }

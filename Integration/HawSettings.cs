@@ -257,6 +257,7 @@ public static class HawSettings
             modules.Clear();
             initialized = false;
         }
+        SettingsUI.SettingsUiCustomRegistry.Clear();
     }
 
     internal static IReadOnlyList<string> Errors
@@ -320,6 +321,7 @@ public static class HawSettings
             initialized = false;
             rootOverride = null;
         }
+        SettingsUI.SettingsUiCustomRegistry.Clear();
     }
 
     // Reads the pre-rename master switch ([HawCore] Enabled) straight from the file before

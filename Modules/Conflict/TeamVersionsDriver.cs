@@ -24,6 +24,7 @@ public sealed class TeamVersionsDriver : MonoBehaviour
     private readonly LobbyButtons buttons = new();
     private readonly TeamNetwork network = new();
     private readonly LobbyNetworkHud hud = new();
+    private readonly LobbyPerfTrace perf = new();
     // 对照面板开关（模块 Enabled）：只控制面板、入口和输入；大厅网络 HUD、清单互报、探针由 network/inventory/hud 无条件运行。
     private readonly ConflictPanelToggle panelToggle = new();
     private Action<ulong>? choose;
@@ -44,6 +45,7 @@ public sealed class TeamVersionsDriver : MonoBehaviour
     private bool fontTried;
     private GUIStyle? text, heading, nameRun, green, red, gray, close;
     private PlayerColumn[] columns = Array.Empty<PlayerColumn>();
+    private string? inventoryNotice;
     private PanelModel model = PanelModel.Blank;
     private Dictionary<ulong, NameRun[]> headerNames = new();   // 玩家 ID → 大厅原生名字（颜色分段）
     private NameRun[][] headerRuns = Array.Empty<NameRun[]>();  // 与 columns 同序，绘制时直接取
@@ -88,8 +90,10 @@ public sealed class TeamVersionsDriver : MonoBehaviour
             hud.Clear(); fallbackCamera = null; cameraChecked = false;
             selected = 0;
         }
+        if (page != target) perf.Reset();
         page = target;
         active = value;
+
         ResetInput();
         nextHud = 0;
         next = 0;
@@ -162,10 +166,11 @@ public sealed class TeamVersionsDriver : MonoBehaviour
         {
             var current = inventory.Sample(now);
             bool showMatches = sessionMatches ?? Plugin.ShowMatches.Value, rosterOk = inventory.RosterConfirmed;
-            if (syncError || showMatches != matches || rosterOk != confirmed || !columns.SequenceEqual(current))
+            if (syncError || showMatches != matches || rosterOk != confirmed || !columns.SequenceEqual(current) || !string.Equals(inventoryNotice,inventory.Notice,StringComparison.Ordinal))
             {
                 model = PanelModel.Create(current, showMatches, rosterOk, inventory.Notice, syncError: false);
-                columns = current; matches = showMatches; confirmed = rosterOk;
+                columns = current; matches = showMatches; confirmed = rosterOk; inventoryNotice=inventory.Notice;
+                headerRuns=Array.Empty<NameRun[]>(); // filtered column membership may change; old indices are invalid
             }
             syncError = false;
         }
@@ -201,30 +206,52 @@ public sealed class TeamVersionsDriver : MonoBehaviour
         float now = Time.realtimeSinceStartup;
         bool due = now >= nextHud, changed;
         if (due) nextHud = now + .5f;
-        try { changed = hud.Refresh(page, network, due); networkError = false; }
-        catch (Exception e)
+        perf.Begin(due);
+        try
         {
-            hud.Clear(); if (!networkError) Plugin.Logger.LogWarning($"刷新装备栏网络状态失败：{e}");
-            networkError = true; return;
-        }
-        if (due || changed)
-        {
-            if (!panelToggle.Enabled) RemoveButton();
-            else
+            long stamp = perf.Stamp();
+            try { changed = hud.Refresh(page, network, due); networkError = false; }
+            catch (Exception e)
             {
-                try { PlaceButton(page); uiError = false; }
-                catch (Exception e)
+                hud.Clear(); if (!networkError) Plugin.Logger.LogWarning($"刷新装备栏网络状态失败：{e}");
+                networkError = true; return;
+            }
+            finally { perf.End(LobbyPerfPhase.Refresh, stamp); }
+            if (due || changed)
+            {
+                if (!panelToggle.Enabled) RemoveButton();
+                else
                 {
-                    RemoveButton(); if (!uiError) Plugin.Logger.LogWarning($"创建大厅按钮失败：{e}");
-                    uiError = true;
+                    stamp = perf.Stamp();
+                    try { PlaceButton(page); uiError = false; }
+                    catch (Exception e)
+                    {
+                        RemoveButton(); if (!uiError) Plugin.Logger.LogWarning($"创建大厅按钮失败：{e}");
+                        uiError = true;
+                    }
+                    finally { perf.End(LobbyPerfPhase.Reconcile, stamp); }
                 }
             }
+            stamp = perf.Stamp();
+            var camera = PointerCamera(page);
+            perf.End(LobbyPerfPhase.Camera, stamp);
+            stamp = perf.Stamp();
+            try { hud.Present(buttons, camera, perf); }
+            finally { perf.End(LobbyPerfPhase.Present, stamp); }
         }
-        hud.Present(buttons, PointerCamera(page));
+        finally
+        {
+            try
+            {
+                var report = perf.Finish();
+                if (report != null) Plugin.Logger.LogInfo(report);
+            }
+            catch { } // Diagnostics must not change UI behavior if a sink fails.
+        }
     }
 
     [HideFromIl2Cpp]
-    private void PlaceButton(CM_PageLoadout current) => buttons.Update(current, choose ??= Toggle);
+    private void PlaceButton(CM_PageLoadout current) => buttons.Update(current, choose ??= Toggle, perf);
 
     /// <summary>
     /// 取大厅每个真人玩家“名字控件”的原生渲染结果：本地用本机 Steam ID、远端用 Lookup 与 PlayerColumn.Id 对应
@@ -256,10 +283,10 @@ public sealed class TeamVersionsDriver : MonoBehaviour
         }
         headerNames = names;
         headerLocalId = localId;
-        var runsByColumn = new NameRun[columns.Length][];
-        for (int p = 0; p < columns.Length; p++)
+        var runsByColumn = new NameRun[model.Columns.Length][];
+        for (int p = 0; p < model.Columns.Length; p++)
         {
-            var column = columns[p];
+            var column = model.Columns[p];
             runsByColumn[p] = NameMarkup.Resolve(column.Id, localId, names, column.Name);
         }
         headerRuns = runsByColumn;
@@ -858,18 +885,19 @@ public sealed class TeamVersionsDriver : MonoBehaviour
                         continue;
                 }
                 var row = line.Row!;
+                bool hasVersionComparison=row.Cells.Count(c=>c.Kind is CellKind.Highest or CellKind.Lower)>=2;
                 if ((i & 1) == 0) Paint(new Rect(0, y, bodyW, rh), new(.105f, .105f, .095f));
                 GUI.Label(new Rect(8, y, nameW - 6, rh), Clean(row.Name), text!);
                 for (int p = 0; p < row.Cells.Length; p++)
                 {
                     var cell = row.Cells[p];
                     var cellRect = new Rect(8 + nameW + p * colW, y, Mathf.Max(1, colW - 8), rh);
-                    if (!model.Solo && cell.Kind is CellKind.Highest or CellKind.Lower)
+                    if (!model.Solo && hasVersionComparison && (cell.Kind is CellKind.Highest or CellKind.Lower))
                     {
                         GUI.Label(new Rect(cellRect.x, y, 20, rh), cell.Kind == CellKind.Highest ? "↑" : "↓", cell.Kind == CellKind.Highest ? green! : red!);
                         cellRect.x += 20; cellRect.width = Mathf.Max(1, cellRect.width - 20);
                     }
-                    GUI.Label(cellRect, Clean(cell.Text), cell.Kind == CellKind.Highest ? green! : cell.Kind == CellKind.Lower ? red! : gray!);
+                    GUI.Label(cellRect, Clean(cell.Text), cell.Kind == CellKind.Lower || (row.PresenceConflict && cell.Kind == CellKind.NotReported) ? red! : cell.Kind == CellKind.Highest && hasVersionComparison ? green! : gray!);
                 }
             }
         }

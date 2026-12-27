@@ -41,14 +41,14 @@ internal sealed class LobbyButtons
         return true;
     }
 
-    internal void Update(CM_PageLoadout page, Action<ulong> choose)
+    internal void Update(CM_PageLoadout page, Action<ulong> choose, LobbyPerfTrace? perf = null)
     {
         if (owner != page) Clear();
         if (page == null || !page.m_isActive || !page.gameObject.activeInHierarchy || page.m_playerLobbyBars == null)
         { Clear(); return; }
         owner = page;
         select = choose;
-        try { Reconcile(page); }
+        try { Reconcile(page, perf); }
         catch { Clear(); throw; } // A failed read/build must not leave an obsolete clickable entry.
     }
 
@@ -102,8 +102,9 @@ internal sealed class LobbyButtons
     // Remembered clothes geometry is only valid for the pillar and the screen it was measured on.
     private sealed record Memory(IntPtr Root, int ScreenW, int ScreenH, Anchor Box);
 
-    private void Reconcile(CM_PageLoadout page)
+    private void Reconcile(CM_PageLoadout page, LobbyPerfTrace? perf)
     {
+        long collectStamp = perf?.Stamp() ?? 0;
         var bars = page.m_playerLobbyBars;
         var seats = new Seat?[bars.Length];
         var obstacles = new List<Bounds>(); // World coordinates only during collection; includes neighbouring names/controls.
@@ -115,6 +116,7 @@ internal sealed class LobbyButtons
             if (bar == null || bar.m_hasPlayerRoot == null) continue;
             var parent = bar.m_hasPlayerRoot.transform;
             var clothes = ReadAnchor(parent, bar.m_clothesButton);
+            perf?.Count(LobbyPerfCounter.Scan);
             var gear = Gear(parent, bar, obstacles);
             // The game drops this pillar's clothes button in-level while keeping the board, the names and
             // the weapon column drawn. Judge by what is drawn, not by the flag alone, or the in-level Esc
@@ -137,6 +139,7 @@ internal sealed class LobbyButtons
         }
         foreach (var gone in new List<IntPtr>(remembered.Keys).FindAll(k => !seen.Contains(k))) remembered.Remove(gone);
 
+        perf?.End(LobbyPerfPhase.Collect, collectStamp);
         var camera = page.m_guiLayer?.m_menuCamera?.m_camera;
         var keep = new HashSet<int>();
         var used = new HashSet<ulong>();
@@ -179,14 +182,20 @@ internal sealed class LobbyButtons
             // planner only has to find the first free gap on that row inside the pillar.
             var plan = ButtonLayout.Place(seat.Player, seat.Local, anchor, null, right, boxes);
             if (plan is not { } chip) continue;
-            if (!entries.TryGetValue(i, out var e) || e.Item == null || e.Bar != seat.Bar || e.Parent != parent || e.Player != chip.Player)
+            bool initial = !entries.TryGetValue(i, out var e) || e.Item == null || e.Bar != seat.Bar || e.Parent != parent || e.Player != chip.Player;
+            if (initial)
             {
                 if (e != null) Retire(e.Item);
-                entries[i] = e = Build(page, i, seat);
+                long buildStamp = perf?.Stamp() ?? 0;
+                perf?.Count(LobbyPerfCounter.Build);
+                try { entries[i] = e = Build(page, i, seat); }
+                finally { perf?.End(LobbyPerfPhase.Build, buildStamp); }
             }
-            Apply(e, chip.Rect, z);
+            long applyStamp = perf?.Stamp() ?? 0;
+            try { Apply(e!, chip.Rect, z, initial, perf); }
+            finally { perf?.End(LobbyPerfPhase.Apply, applyStamp); }
             if (seat.Local) localChip = e;
-            obstacles.Add(e.Plate.bounds); // Also reserve this chip if another, differently anchored bar encroaches.
+            obstacles.Add(e!.Plate.bounds); // Also reserve this chip if another, differently anchored bar encroaches.
             keep.Add(i);
             used.Add(chip.Player);
         }
@@ -409,13 +418,17 @@ internal sealed class LobbyButtons
         catch { Retire(item); throw; }
     }
 
-    private static void Apply(Entry e, ButtonBox b, float z)
+    private static void Apply(Entry e, ButtonBox b, float z, bool initial, LobbyPerfTrace? perf)
     {
         var size = new Vector2(b.Width, b.Height);
-        e.Rect.sizeDelta = size;
-        e.Rect.localPosition = new Vector3(b.Left + size.x / 2, b.Bottom + size.y / 2, z);
-        e.Plate.transform.localScale = new Vector3(size.x, size.y, 1);
-        e.Hit.size = size;
+        bool written = LobbyNativeWrites.RectSize(e.Rect, size, initial);
+        perf?.CountWrite(written);
+        written = LobbyNativeWrites.Position(e.Rect, new Vector3(b.Left + size.x / 2, b.Bottom + size.y / 2, z), initial);
+        perf?.CountWrite(written);
+        written = LobbyNativeWrites.Scale(e.Plate.transform, new Vector3(size.x, size.y, 1), initial);
+        perf?.CountWrite(written);
+        written = LobbyNativeWrites.HitSize(e.Hit, size, initial);
+        perf?.CountWrite(written);
         if (!e.Item.gameObject.activeSelf) e.Item.gameObject.SetActive(true);
     }
 }

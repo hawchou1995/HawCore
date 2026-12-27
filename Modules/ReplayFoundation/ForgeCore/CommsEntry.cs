@@ -1,0 +1,4 @@
+#nullable disable warnings
+namespace HawReplayFoundation;
+
+public readonly record struct CommsEntry(uint Category, uint Text, uint Dialog);

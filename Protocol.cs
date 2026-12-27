@@ -44,8 +44,12 @@ namespace HawCore
     public static class Protocol
     {
         public const int Version = 1;
+        public const int Minor = 1;
+        // Optional kill-sync capability advertised in HELLO minors without changing the 1/1 baseline.
+        public const int KillOptionalMinor = 2;
         public const string HawCoreNamespace = "hawcore";
         public const string CombatPanelNamespace = "combatpanel";
+        public static bool SupportsHostKills(int negotiatedMinor) => negotiatedMinor >= KillOptionalMinor;
 
         public static bool IsKnownNamespace(string? ns) =>
             string.Equals(ns, HawCoreNamespace, StringComparison.OrdinalIgnoreCase) ||

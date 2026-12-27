@@ -53,7 +53,15 @@ internal sealed class SettingsUiField
     internal string ModuleId { get; }
     internal string Section => Entry.Definition.Section;
     internal string KeyRaw => Entry.Definition.Key;
-    internal string Label { get; }
+    internal string Label { get; private set; }
+    internal IReadOnlyList<string> SearchTerms { get; private set; } = Array.Empty<string>();
+
+    // 应用依赖模组注册的自定义标题与搜索关键词；空白 label 保留原显示名。
+    internal void ApplyCustomMetadata(string? label, IReadOnlyList<string> searchTerms)
+    {
+        if (!string.IsNullOrWhiteSpace(label)) Label = SettingsUiText.Clean(label!);
+        SearchTerms = searchTerms ?? Array.Empty<string>();
+    }
     internal string Help { get; }
     internal SettingsUiKind Kind { get; }
     internal IReadOnlyList<SettingsUiOption> Options { get; }
@@ -846,11 +854,17 @@ internal sealed class SettingsUiCategory
     internal int ModuleCount { get; set; }
     internal int EnabledCount { get; set; }
     internal int PendingCount { get; set; }
+    internal int EntryCount { get; set; }
+    internal string Description { get; set; } = string.Empty;
 
     internal string Summary
     {
         get
         {
+            if (ModuleCount == 0 && EntryCount > 0)
+            {
+                return EntryCount.ToString(CultureInfo.InvariantCulture) + " 个设置入口";
+            }
             var parts = new List<string>
             {
                 ModuleCount.ToString(CultureInfo.InvariantCulture) + " 个模组",
@@ -981,6 +995,10 @@ internal static class SettingsUiCatalog
                 }
 
                 var field = SettingsUiField.Create(pair.Value, module.Id);
+                if (SettingsUiCustomRegistry.TryGetFieldMetadata(module.Id, definition.Section, definition.Key, out var customLabel, out var customTerms))
+                {
+                    field.ApplyCustomMetadata(customLabel, customTerms);
+                }
                 var group = view.Groups.FirstOrDefault(g => string.Equals(g.Section, definition.Section, StringComparison.Ordinal));
                 if (group == null)
                 {
@@ -1016,6 +1034,23 @@ internal static class SettingsUiCatalog
             if (module.RestartRequired ? module.Enabled : module.Active) category.EnabledCount++;
             if (module.RestartRequired && module.Enabled != module.Active) category.PendingCount++;
         }
+
+        // 自定义设置入口也归属分类：纯入口分类（无六参模组）同样出现在分类列表中。
+        foreach (var entry in SettingsUiCustomRegistry.EntriesSnapshot())
+        {
+            if (entry == null) continue;
+            if (!map.TryGetValue(entry.CategoryKey, out var category))
+            {
+                category = new SettingsUiCategory(entry.CategoryKey, CategoryLabel(entry.CategoryKey));
+                map[entry.CategoryKey] = category;
+            }
+            category.EntryCount++;
+        }
+        foreach (var category in map.Values)
+        {
+            category.Description = CategoryDescription(category.Key);
+        }
+
         var list = map.Values.ToList();
         list.Sort(CompareCategories);
         return list;
@@ -1047,7 +1082,12 @@ internal static class SettingsUiCatalog
 
     internal static string CategoryLabel(string rawCategory)
     {
-        switch (CanonicalCategory(rawCategory))
+        string canonical = CanonicalCategory(rawCategory ?? string.Empty);
+        if (SettingsUiCustomRegistry.TryGetCategory(canonical, out var custom) && custom != null)
+        {
+            return custom.Label;
+        }
+        switch (canonical)
         {
             case "便捷功能": return "便捷功能";
             case "辅助": return "辅助功能";
@@ -1063,12 +1103,38 @@ internal static class SettingsUiCatalog
 
     internal static int CategoryRank(string key)
     {
+        if (SettingsUiCustomRegistry.TryGetCategory(key, out var custom) && custom != null)
+        {
+            return custom.Order;
+        }
         var index = Array.IndexOf(CategoryOrder, key);
         if (index >= 0) return index;
         if (key == "其他") return 90;
         if (key == "未分类") return 100;
         return 50;
     }
+
+    /// <summary>指定分类下的依赖模组自定义设置入口（按注册顺序快照）。</summary>
+    internal static List<SettingsUiCustomEntry> BuildCategoryEntries(string categoryKey)
+        => SettingsUiCustomRegistry.EntriesForCategory(categoryKey);
+
+    /// <summary>构建入口行 UI 项模型（纯数据，不触碰 Unity API，供分类页与搜索结果页复用）。</summary>
+    internal static SettingsUiItem CreateEntryItem(SettingsUiCustomEntry entry, float width, float y)
+    {
+        return new SettingsUiItem
+        {
+            Kind = SettingsUiItemKind.CustomEntry,
+            Rect = new SettingsUiRect(0f, y, Math.Max(0f, width), 66f),
+            Text = entry.Label,
+            SubText = entry.Description,
+            Key = entry.Id,
+            CustomEntry = entry,
+            Tone = SettingsUiTone.Neutral,
+        };
+    }
+
+    private static string CategoryDescription(string categoryKey)
+        => SettingsUiCustomRegistry.TryGetCategory(categoryKey, out var custom) && custom != null ? custom.Description : string.Empty;
 
     private static int CompareCategories(SettingsUiCategory a, SettingsUiCategory b)
     {

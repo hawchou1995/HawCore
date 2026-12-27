@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Il2CppInterop.Runtime.Attributes;
 using UnityEngine;
@@ -26,6 +26,8 @@ public sealed partial class SettingsUiBehaviour
 
     private readonly SettingsUiSearchState search = new();
     private readonly List<SettingsUiSearchHit> searchHits = new();
+    private readonly List<SettingsUiCustomEntry> entrySearchHits = new();
+    private readonly List<SettingsUiProfileSearchHit> profileSearchHits = new();
     private int searchCacheRevision = -1;
     private int searchCacheCatalog = -1;
     private int catalogRevision;
@@ -86,6 +88,7 @@ public sealed partial class SettingsUiBehaviour
     {
         if (searchCacheRevision == search.Revision && searchCacheCatalog == catalogRevision) return;
         searchHits.Clear();
+        entrySearchHits.Clear();
         if (search.IsActive && search.HasAnyScope)
         {
             for (int m = 0; m < modules.Count; m++)
@@ -108,9 +111,36 @@ public sealed partial class SettingsUiBehaviour
                     }
                 }
             }
+
+            var customEntries = SettingsUiCustomRegistry.EntriesSnapshot();
+            for (int i = 0; i < customEntries.Count; i++)
+            {
+                var entry = customEntries[i];
+                if (entry == null) continue;
+                if (SettingsUiSearch.MatchesEntry(SettingsUiCatalog.CategoryLabel(entry.CategoryKey), entry, search.Query,
+                        search.ByModule, search.ByTitle, search.ByDescription, search.ByKey))
+                {
+                    entrySearchHits.Add(entry);
+                }
+            }
+
+            CollectProfileSearchHits();
         }
         searchCacheRevision = search.Revision;
         searchCacheCatalog = catalogRevision;
+    }
+
+    /// <summary>当前档位配置也纳入统一搜索：会话已缓存全部配置模型，这里只做内存匹配（不逐键读盘）。</summary>
+    [HideFromIl2Cpp]
+    private void CollectProfileSearchHits()
+    {
+        profileSearchHits.Clear();
+        if (!search.IsActive || !search.HasAnyScope) return;
+        try
+        {
+            profileSearchHits.AddRange(ProfileSession.Search(search.Query, search.ByModule, search.ByTitle, search.ByDescription, search.ByKey));
+        }
+        catch (Exception) { }
     }
 
     [HideFromIl2Cpp]
@@ -122,7 +152,7 @@ public sealed partial class SettingsUiBehaviour
             return;
         }
         EnsureSearchResults();
-        if (searchHits.Count == 0)
+        if (searchHits.Count == 0 && entrySearchHits.Count == 0 && profileSearchHits.Count == 0)
         {
             AddItem(SettingsUiItemKind.Hint, 0f, ref y, width, 56f, SearchNoResult);
             return;
@@ -139,8 +169,26 @@ public sealed partial class SettingsUiBehaviour
                 previousModule = module;
             }
         }
-        string summary = "命中 " + searchHits.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                         " 项设置 · " + moduleCount.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 个模组";
+        string summary;
+        if (entrySearchHits.Count == 0)
+        {
+            summary = "命中 " + searchHits.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                      " 项设置 · " + moduleCount.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 个模组";
+        }
+        else if (searchHits.Count == 0)
+        {
+            summary = "命中 " + entrySearchHits.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 个功能入口";
+        }
+        else
+        {
+            summary = "命中 " + searchHits.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                      " 项设置 · " + moduleCount.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 个模组 · " +
+                      entrySearchHits.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 个功能入口";
+        }
+        if (profileSearchHits.Count > 0)
+        {
+            summary += " · " + profileSearchHits.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 项当前档位配置";
+        }
         AddItem(SettingsUiItemKind.Hint, 0f, ref y, width, 26f, summary);
         y += 6f;
 
@@ -163,6 +211,35 @@ public sealed partial class SettingsUiBehaviour
                 AddGroup(hit.Group.Label, width, ref y);
             }
             AddCompactSetting(hit.Field, width, ref y);
+        }
+
+        if (entrySearchHits.Count > 0)
+        {
+            if (y > 0f) y += 8f;
+            AddGroup("功能入口", width, ref y);
+            for (int i = 0; i < entrySearchHits.Count; i++)
+            {
+                AddCustomEntryRow(entrySearchHits[i], width, ref y);
+            }
+        }
+
+        if (profileSearchHits.Count > 0)
+        {
+            if (y > 0f) y += 8f;
+            AddGroup("当前档位配置（当前存档）", width, ref y);
+            for (int i = 0; i < profileSearchHits.Count; i++)
+            {
+                var hit = profileSearchHits[i];
+                AddProfileRow(new SettingsUiItem
+                {
+                    Kind = SettingsUiItemKind.ProfileSearchHit,
+                    Text = hit.Key,
+                    SubText = hit.FileName + " · " + (hit.Section.Length > 0 ? "[" + hit.Section + "]" : string.Empty),
+                    ProfileValue = ProfileShortValue(hit.DisplayValue),
+                    Badge = "定位",
+                    ProfileHit = hit,
+                }, width, ref y);
+            }
         }
     }
 
@@ -211,6 +288,7 @@ public sealed partial class SettingsUiBehaviour
     {
         search.Reset();
         searchHits.Clear();
+        profileSearchHits.Clear();
         searchCacheRevision = -1;
         searchReturnScroll = -1f;
         pendingSearchScroll = -1f;
@@ -223,11 +301,13 @@ public sealed partial class SettingsUiBehaviour
     [HideFromIl2Cpp]
     private bool HandleSearchBarMouse(Vector2 mouse)
     {
+        if (ProfileEditing) return false;
         if (!showSearchBar) return false;
         if (searchBarRect.width <= 0f || !searchBarRect.Contains(mouse)) return false;
         if (searchInputRect.Contains(mouse))
         {
             FocusSearch();
+            if (search.Focused) BeginTextDrag(TextTarget.Search,new Rect(searchInputRect.x+8f,searchInputRect.y,Math.Max(1,searchInputRect.width-16f),searchInputRect.height),mouse);
             return true;
         }
         if (searchClearRect.Contains(mouse))
@@ -250,10 +330,12 @@ public sealed partial class SettingsUiBehaviour
     [HideFromIl2Cpp]
     private void FocusSearch()
     {
-        if (!SettingsUiSearch.CanFocusSearch(editor.Active || editor.CapturingKey)) return;
+        if (!SettingsUiSearch.CanFocusSearch(editor.Active || editor.CapturingKey || ProfileEditing)) return;
         if (!showSearchBar) return;
         if (DropdownOpen) CloseDropdown();
         search.Focus();
+        ResetCaretBlink();
+        SyncImeSession();
     }
 
     [HideFromIl2Cpp]
@@ -311,6 +393,7 @@ public sealed partial class SettingsUiBehaviour
             return true;
         }
         if (!search.Focused) return false;
+        if (TextShortcut(e,search.SelectAll,() => search.SelectedText,search.Backspace)) return true;
         if (mod && key == KeyCode.V)
         {
             try { search.InsertText(GUIUtility.systemCopyBuffer); } catch (Exception) { }
@@ -360,17 +443,33 @@ public sealed partial class SettingsUiBehaviour
         Fill(input, ToColor(SettingsUiTheme.Base, 1f));
         Border(input, search.Focused || inputHover ? accent : border);
         var textRect = new Rect(input.x + 8f, input.y, Math.Max(0f, input.width - 16f), input.height);
-        if (search.IsActive) Text(textRect, search.Query, styleSmall, ink);
-        else Text(textRect, SearchPlaceholder, styleSmall, muted);
-        if (search.Focused)
+        string comp = search.Focused ? ime.Composition : string.Empty;
+        if (!search.Focused && search.Query.Length == 0 && comp.Length == 0)
         {
+            Text(textRect, SearchPlaceholder, styleSmall, muted);
+        }
+        else
+        {
+            int cursor = Mathf.Clamp(search.Cursor, 0, search.Query.Length);
+            string before = search.Query.Substring(0, cursor);
+            string withComp = before + comp;
+            string display = withComp + search.Query.Substring(cursor);
             try
             {
-                int cursor = Mathf.Clamp(search.Cursor, 0, search.Query.Length);
-                string prefix = search.Query.Substring(0, cursor);
-                float prefixWidth = styleSmall.CalcSize(new GUIContent(prefix)).x;
-                float caretX = input.x + 8f + Mathf.Min(prefixWidth, Math.Max(0f, input.width - 18f));
-                Fill(new Rect(caretX, input.y + 6f, 2f, input.height - 12f), accent);
+                float prefixWidth = styleSmall.CalcSize(new GUIContent(withComp)).x;
+                float offset = Mathf.Max(0f, prefixWidth - Math.Max(1f, textRect.width - 4f));
+                searchTextOffset = offset;
+                float caretLocalX = Mathf.Clamp(prefixWidth - offset, 0f, Math.Max(0f, textRect.width - 2f));
+                GUI.BeginGroup(textRect);
+                try
+                {
+                    float totalWidth = Math.Max(textRect.width, styleSmall.CalcSize(new GUIContent(display)).x + 4f);
+                    if (search.Focused && search.HasSelection && comp.Length == 0) DrawSelection(search.Query,search.SelectionStart,search.SelectionEnd,offset,textRect.width,textRect.height,MeasureSmall,accent);
+                    Text(new Rect(-offset, 0f, totalWidth, textRect.height), display, styleSmall, ink);
+                    if (search.Focused && CaretVisible()) Fill(new Rect(caretLocalX, 6f, 2f, input.height - 12f), accent);
+                }
+                finally { GUI.EndGroup(); }
+                if (comp.Length > 0) imeCandidateGuiPos = new Vector2(input.x + 8f + caretLocalX, input.yMax - 2f);
             }
             catch (Exception) { }
         }

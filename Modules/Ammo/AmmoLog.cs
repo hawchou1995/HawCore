@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
 using BepInEx.Logging;
 
 namespace HawCore.Ammo;
@@ -14,12 +16,24 @@ internal static class AmmoLog
     private static readonly HashSet<string> SeenErrors = new();
     private static readonly HashSet<string> SeenWarnings = new();
     private static ManualLogSource? source;
+    private static readonly AmmoDiagnosticBudget DiagnosticBudget = new(64);
+    internal static bool DiagnosticEnabled
+    {
+        get { try { return AmmoConfig.Diagnostic?.Value == true; } catch { return false; } }
+    }
+    internal static int TryDiagnosticEvent() => DiagnosticBudget.Take(DiagnosticEnabled);
+    // Construct message only inside event != 0 branches.
+    internal static void Trace(int eventId, FormattableString message)
+    {
+        if (DiagnosticEnabled) AmmoDiagnosticBudget.Write(eventId, message, Debug);
+    }
 
     internal static void Attach(ManualLogSource? log)
     {
         lock (Gate)
         {
             source = log;
+            DiagnosticBudget.Reset();
         }
     }
 
@@ -28,6 +42,7 @@ internal static class AmmoLog
         lock (Gate)
         {
             source = null;
+            DiagnosticBudget.Reset();
             SeenErrors.Clear();
             SeenWarnings.Clear();
         }
@@ -115,5 +130,30 @@ internal static class AmmoLog
                 return source ??= Logger.CreateLogSource("HawCore.ReceiveAmmoGiveFix");
             }
         }
+    }
+}
+
+/// <summary>Install-bounded local event identifiers, enabled only by explicit opt-in.</summary>
+internal sealed class AmmoDiagnosticBudget
+{
+    private readonly int limit;
+    private int used;
+    internal AmmoDiagnosticBudget(int limit) => this.limit = Math.Max(0, limit);
+    internal int Take(bool enabled)
+    {
+        if (!enabled) return 0;
+        while (true)
+        {
+            int old = Volatile.Read(ref used);
+            if (old >= limit) return 0;
+            if (Interlocked.CompareExchange(ref used, old + 1, old) == old) return old + 1;
+        }
+    }
+    internal void Reset() => Interlocked.Exchange(ref used, 0);
+    internal static void Write(int eventId, FormattableString message, Action<string> sink)
+    {
+        if (eventId <= 0) return;
+        try { sink($"event={eventId} " + message.ToString(CultureInfo.InvariantCulture)); }
+        catch { /* Diagnostics cannot change gameplay or cleanup. */ }
     }
 }

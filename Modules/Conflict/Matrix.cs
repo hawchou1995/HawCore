@@ -3,10 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace TeamModVersions;
 
-// HawCore 专用适配版（来源 conflictmodlist/shared/Matrix.cs，原工程只读）：
-// 1) 公开类型供 HawCore.Tests/Conflict 直接驱动真实矩阵逻辑；
-// 2) 仅比较“同一模组已安装且版本已知”的玩家：未知版本/缺装/未同步不会把单个版本误报为不一致；
-// 3) 已知版本存在不一致（有人低于已知最高版本）的行置顶，其余待核对行按原规则排序。
+// The matrix is a view of *confirmed transmitted loaded-plugin lists*, not installed files.
+// Unreceived lists are excluded from both columns and every comparison.
 public sealed record ModEntry(string Id, string Name, string Version);
 public sealed record PlayerColumn(ulong Id, string Name, ModEntry[]? Mods);
 public enum CellKind { Highest, Lower, UnknownVersion, NotReported, NotSynced }
@@ -14,67 +12,102 @@ public sealed record VersionCell(string Text, CellKind Kind);
 public sealed record ModRow(string Id, string Name, int Players, VersionCell[] Cells)
 {
     public bool Conflict { get; init; }
+    public bool VersionConflict {get;init;}
+    public bool PresenceConflict {get;init;}
 }
-public sealed record ModSections(ModRow[] Differences, ModRow[] Matches);
+public sealed record ModSections(ModRow[] Differences, ModRow[] Matches)
+{
+    public ModRow[] Unverified {get;init;}=Array.Empty<ModRow>();
+    public ModRow[] Singles {get;init;}=Array.Empty<ModRow>();
+}
 
 public static class Matrix
 {
-    public static ModSections Build(IReadOnlyList<PlayerColumn> players, bool showMatches = false, bool rosterConfirmed = true)
+    // A duplicate roster identity is not two independent confirmed peers. Exclude ambiguous
+    // identity snapshots, preserving the existing stable roster ordering for the others.
+    public static PlayerColumn[] ConfirmedColumns(IReadOnlyList<PlayerColumn> players)
     {
-        var all = new Dictionary<string, ModEntry?[]>(StringComparer.Ordinal);
-        for (int p = 0; p < players.Count; p++)
-        {
-            if (players[p].Mods is not { } list) continue;
-            foreach (var mod in list)
-            {
-                if (string.IsNullOrWhiteSpace(mod.Id)) continue;
-                if (!all.TryGetValue(mod.Id, out var cells)) all.Add(mod.Id, cells = new ModEntry?[players.Count]);
-                cells[p] = mod;
-            }
-        }
-        var rows = all.Select(entry =>
-        {
-            var (id, values) = entry;
-            var versions = values.Select(v => v is null ? null : ModVersion.Parse(v.Version)).ToArray();
-            ModVersion? max = null;
-            foreach (var v in versions) if (v is not null && (max is null || v.CompareTo(max) > 0)) max = v;
-            var cells = new VersionCell[players.Count];
-            for (int p = 0; p < players.Count; p++)
-            {
-                cells[p] = values[p] is null
-                    ? players[p].Mods is null ? new("未同步", CellKind.NotSynced) : new("未报告", CellKind.NotReported)
-                    : versions[p] is null ? new("版本未知", CellKind.UnknownVersion)
-                    : new(values[p]!.Version, versions[p]!.CompareTo(max!) == 0 ? CellKind.Highest : CellKind.Lower);
-            }
-            var name = values.Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Name))
-                .Select(x => x!.Name).OrderBy(n => n, StringComparer.Ordinal).FirstOrDefault() ?? id;
-            // 版本不一致：已安装且版本已知的玩家中，至少一人的版本低于已知最高版本。
-            // 单个已知版本（其余人缺装、未同步或版本未知）不构成不一致。
-            bool conflict = versions.Any(v => v is not null && v.CompareTo(max!) < 0);
-            return new ModRow(id, name, values.Count(x => x is not null), cells) { Conflict = conflict };
-        }).ToArray();
-        bool IsMatch(ModRow row) => rosterConfirmed && players.Count > 0 &&
-            row.Players == players.Count && row.Cells.All(cell => cell.Kind == CellKind.Highest &&
-                string.Equals(cell.Text, row.Cells[0].Text, StringComparison.Ordinal));
-        var differences = Sort(rows.Where(row => !IsMatch(row)));
-        var matches = showMatches ? Sort(rows.Where(IsMatch)) : Array.Empty<ModRow>();
-        return new(differences, matches);
+        var unique=players.GroupBy(p=>p.Id).Where(g=>g.Count()==1).Select(g=>g.Key).ToHashSet();
+        return players.Where(p=>p.Mods!=null&&unique.Contains(p.Id)).ToArray();
+    }
+    private sealed record Observation(string Name,string Text,ModVersion? Version,bool Ambiguous);
+
+    private static Observation ReadGuid(IEnumerable<ModEntry> duplicates,string id)
+    {
+        var items=duplicates.ToArray();
+        string name=items.Where(m=>!string.IsNullOrWhiteSpace(m.Name)).Select(m=>m.Name)
+            .OrderBy(x=>x,StringComparer.Ordinal).FirstOrDefault()??id;
+        string text=items.Select(m=>m.Version??"").OrderBy(x=>x,StringComparer.Ordinal).FirstOrDefault()??"";
+        var versions=items.Select(m=>ModVersion.Parse(m.Version)).ToArray();
+        if(items.Length==1)return new(name,text,versions[0],false);
+        var first=versions[0];
+        bool same=first!=null&&versions.All(v=>v!=null&&v.CompareTo(first)==0);
+        // Unknown duplicate strings are still only unknown; conflicting duplicate entries cannot
+        // be arbitrarily "last wins" and manufacture a lower or higher version for this peer.
+        bool identicalUnknown=first==null&&versions.All(v=>v==null)&&items.All(m=>string.Equals(m.Version,text,StringComparison.Ordinal));
+        return same?new(name,text,first,false):new(name,text,null,!identicalUnknown);
     }
 
-    // 版本不一致行置顶；同组仍按已知加载人数降序、模组名称降序、ID 升序。
-    private static ModRow[] Sort(IEnumerable<ModRow> rows) => rows.OrderByDescending(row => row.Conflict)
-        .ThenByDescending(row => row.Players)
-        .ThenByDescending(row => row.Name, StringComparer.OrdinalIgnoreCase)
-        .ThenBy(row => row.Id, StringComparer.Ordinal).ToArray();
+    public static ModSections Build(IReadOnlyList<PlayerColumn> players, bool showMatches=false, bool rosterConfirmed=true)
+    {
+        // The lobby roster flag is displayed as uncertainty only. A decoded, unique current
+        // member list is usable even while other member lists or the complete roster are unknown.
+        var synced=ConfirmedColumns(players);
+        var all=new Dictionary<string,Observation?[]>(StringComparer.Ordinal);
+        for(int p=0;p<synced.Length;p++)
+        {
+            foreach(var group in synced[p].Mods!.Where(m=>m!=null&&!string.IsNullOrWhiteSpace(m.Id))
+                         .GroupBy(m=>m.Id,StringComparer.Ordinal))
+            {
+                if(!all.TryGetValue(group.Key,out var cells))all.Add(group.Key,cells=new Observation?[synced.Length]);
+                cells[p]=ReadGuid(group,group.Key);
+            }
+        }
+        var rows=all.Select(entry=>
+        {
+            var(id,values)=entry;
+            ModVersion? max=null;
+            foreach(var v in values)if(v?.Version is ModVersion ver&&(max==null||ver.CompareTo(max)>0))max=ver;
+            var cells=new VersionCell[synced.Length];
+            int present=0,known=0;
+            bool lower=false;
+            for(int p=0;p<synced.Length;p++)
+            {
+                var observation=values[p];
+                if(observation==null){cells[p]=new("清单无",CellKind.NotReported);continue;}
+                present++;
+                if(observation.Version==null){cells[p]=new(observation.Ambiguous?"重复GUID/未知":"版本未知",CellKind.UnknownVersion);continue;}
+                known++;
+                bool highest=observation.Version.CompareTo(max)==0;
+                if(!highest)lower=true;
+                cells[p]=new(observation.Text,highest?CellKind.Highest:CellKind.Lower);
+            }
+            string name=values.Where(x=>x!=null).Select(x=>x!.Name).OrderBy(x=>x,StringComparer.Ordinal).FirstOrDefault()??id;
+            bool versionConflict=known>=2&&lower;
+            // Even one confirmed loaded copy vs another confirmed list missing it is evidence.
+            bool presenceConflict=synced.Length>=2&&present>=1&&present<synced.Length;
+            return new ModRow(id,name,present,cells){Conflict=versionConflict||presenceConflict,VersionConflict=versionConflict,PresenceConflict=presenceConflict};
+        }).ToArray();
+        bool Match(ModRow row)=>row.Players>=2&&row.Players==synced.Length&&row.Cells.All(c=>c.Kind==CellKind.Highest);
+        var differences=Sort(rows.Where(r=>r.VersionConflict)).Concat(Sort(rows.Where(r=>!r.VersionConflict&&r.PresenceConflict))).ToArray();
+        var matches=showMatches?Sort(rows.Where(r=>!r.Conflict&&Match(r))):Array.Empty<ModRow>();
+        return new ModSections(differences,matches)
+        {
+            Unverified=showMatches?Sort(rows.Where(r=>!r.Conflict&&r.Players>=2&&!Match(r))):Array.Empty<ModRow>(),
+            Singles=showMatches?Sort(rows.Where(r=>!r.Conflict&&r.Players==1)):Array.Empty<ModRow>(),
+        };
+    }
+    // Retain the original stable secondary order within each independent group.
+    private static ModRow[] Sort(IEnumerable<ModRow> rows)=>rows.OrderByDescending(r=>r.Players)
+        .ThenByDescending(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenBy(r=>r.Id,StringComparer.Ordinal).ToArray();
 }
-
 public sealed record ModVersion(int Major, int Minor, int Patch, int Revision, string[] Pre) : IComparable<ModVersion>
 {
     private static readonly Regex Pattern = new(@"^([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$", RegexOptions.CultureInvariant);
 
-    public static ModVersion? Parse(string text)
+    public static ModVersion? Parse(string? text)
     {
-        if (text.Length is 0 or > 128) return null;
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 128) return null;
         var match = Pattern.Match(text.Trim());
         if (!match.Success) return null;
         var n = new int[4];

@@ -1,0 +1,9 @@
+#nullable disable warnings
+namespace HawReplaySteamworks;
+
+public enum ERemoteStorageLocalFileChange
+{
+	k_ERemoteStorageLocalFileChange_Invalid,
+	k_ERemoteStorageLocalFileChange_FileUpdated,
+	k_ERemoteStorageLocalFileChange_FileDeleted
+}

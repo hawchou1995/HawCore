@@ -12,6 +12,16 @@ internal sealed class SettingsUiEditor
     internal SettingsUiField? Field { get; private set; }
     internal string Buffer { get; private set; } = string.Empty;
     internal int Cursor { get; private set; }
+    private int anchor = -1;
+    internal bool HasSelection => anchor >= 0 && anchor != Cursor;
+    internal int SelectionStart => HasSelection ? Math.Min(anchor, Cursor) : Cursor;
+    internal int SelectionEnd => HasSelection ? Math.Max(anchor, Cursor) : Cursor;
+    internal int SelectionAnchor => anchor >= 0 ? anchor : Cursor;
+    internal string SelectedText => Buffer.Substring(SelectionStart, SelectionEnd - SelectionStart);
+    internal void SelectAll() => SelectRange(0, Buffer.Length);
+    internal void SelectRange(int start, int end) { anchor = SettingsTextSelection.Boundary(Buffer, start); Cursor = SettingsTextSelection.Boundary(Buffer, end); }
+    private bool DeleteSelection() { if (!HasSelection) return false; int at = SelectionStart; Buffer = Buffer.Remove(at, SelectionEnd - at); Cursor = at; anchor = -1; Error = ""; return true; }
+
     private float horizontalOffset;
     internal string Error { get; private set; } = string.Empty;
     internal bool CapturingKey { get; private set; }
@@ -26,6 +36,7 @@ internal sealed class SettingsUiEditor
         Buffer = InitialBuffer(field);
         Cursor = Buffer.Length;
         horizontalOffset = 0f;
+        anchor = -1;
         return true;
     }
 
@@ -37,6 +48,7 @@ internal sealed class SettingsUiEditor
         Error = string.Empty;
         CapturingKey = false;
         horizontalOffset = 0f;
+        anchor = -1;
     }
 
     private static string InitialBuffer(SettingsUiField field)
@@ -74,27 +86,21 @@ internal sealed class SettingsUiEditor
         if (Cursor > Buffer.Length) Cursor = Buffer.Length;
         Error = string.Empty;
         horizontalOffset = 0f;
+        anchor = -1;
     }
 
     internal void Insert(char c)
     {
-        if (char.IsControl(c)) return;
-        if (Buffer.Length >= MaxBufferLength)
-        {
-            Error = SettingsUiStrings.ErrorBufferFull;
-            return;
-        }
-        Cursor = Math.Max(0, Math.Min(Buffer.Length, Cursor));
-        Buffer = Buffer.Insert(Cursor, c.ToString());
-        Cursor++;
-        Error = string.Empty;
+        if (!char.IsControl(c)) InsertText(c.ToString());
     }
 
     internal void InsertText(string? text)
     {
         if (string.IsNullOrEmpty(text)) return;
         var builder = new StringBuilder(Buffer);
-        var cursor = Math.Max(0, Math.Min(Buffer.Length, Cursor));
+        var cursor = SelectionStart;
+        int insertionStart = cursor;
+        if (HasSelection) builder.Remove(cursor, SelectionEnd - cursor);
         foreach (var c in text!)
         {
             if (c == '\r' || c == '\n') continue;
@@ -103,6 +109,7 @@ internal sealed class SettingsUiEditor
             cursor++;
         }
         // 不静默截断：粘贴超过上限时保留原内容并给出中文提示。
+        if (cursor == insertionStart) return;
         if (builder.Length > MaxBufferLength)
         {
             Error = SettingsUiStrings.ErrorBufferFull;
@@ -110,31 +117,25 @@ internal sealed class SettingsUiEditor
         }
         Buffer = builder.ToString();
         Cursor = cursor;
+        anchor = -1;
         Error = string.Empty;
     }
 
     internal void Backspace()
     {
-        if (Cursor <= 0 || Buffer.Length == 0) return;
-        Cursor = Math.Min(Cursor, Buffer.Length);
-        if (Cursor <= 0) return;
-        Buffer = Buffer.Remove(Cursor - 1, 1);
-        Cursor--;
-        Error = string.Empty;
+        if (DeleteSelection() || Cursor <= 0) return;
+        int at = SettingsTextSelection.Previous(Buffer, Cursor);
+        Buffer = Buffer.Remove(at, Cursor - at); Cursor = at; anchor = -1; Error = "";
     }
-
     internal void Delete()
     {
-        if (Cursor >= Buffer.Length) return;
-        Cursor = Math.Max(0, Cursor);
-        Buffer = Buffer.Remove(Cursor, 1);
-        Error = string.Empty;
+        if (DeleteSelection() || Cursor >= Buffer.Length) return;
+        Buffer = Buffer.Remove(Cursor, SettingsTextSelection.Next(Buffer, Cursor) - Cursor); anchor = -1; Error = "";
     }
-
-    internal void MoveLeft() => Cursor = Math.Max(0, Cursor - 1);
-    internal void MoveRight() => Cursor = Math.Min(Buffer.Length, Cursor + 1);
-    internal void Home() => Cursor = 0;
-    internal void End() => Cursor = Buffer.Length;
+    internal void MoveLeft() { Cursor = HasSelection ? SelectionStart : SettingsTextSelection.Previous(Buffer, Cursor); anchor = -1; }
+    internal void MoveRight() { Cursor = HasSelection ? SelectionEnd : SettingsTextSelection.Next(Buffer, Cursor); anchor = -1; }
+    internal void Home() { Cursor = 0; anchor = -1; }
+    internal void End() { Cursor = Buffer.Length; anchor = -1; }
 
     internal float HorizontalOffset() => horizontalOffset;
 
@@ -145,28 +146,7 @@ internal sealed class SettingsUiEditor
     /// </summary>
     internal void PlaceCursorFromLocalX(float localX, Func<string, float> measure, float viewportWidth)
     {
-        if (!float.IsFinite(localX) || localX <= 0f)
-        {
-            Cursor = 0;
-            return;
-        }
-        float target = localX;
-        int low = 0;
-        int high = Buffer.Length;
-        while (low < high)
-        {
-            int mid = (low + high + 1) >> 1;
-            if (SafeMeasure(measure, Buffer.Substring(0, mid)) <= target) low = mid;
-            else high = mid - 1;
-        }
-        int placed = low;
-        if (placed < Buffer.Length)
-        {
-            float before = SafeMeasure(measure, Buffer.Substring(0, placed));
-            float after = SafeMeasure(measure, Buffer.Substring(0, placed + 1));
-            if (after - target < target - before) placed++;
-        }
-        Cursor = Math.Max(0, Math.Min(Buffer.Length, placed));
+        Cursor = SettingsTextSelection.Hit(Buffer, localX, measure); anchor = -1;
     }
 
     /// <summary>保证光标在可见文本区内，返回光标在文本区内的横坐标；文本绘制与点击定位共用同一偏移。</summary>
@@ -302,6 +282,7 @@ internal sealed class SettingsUiEditor
         // 成功（含本来已是默认值）仍停留在当前字段页：把缓冲刷新为默认值，避免旧草稿在后续保存时覆写默认值。
         Buffer = InitialBuffer(Field);
         Cursor = Buffer.Length;
+        anchor = -1;
         horizontalOffset = 0f;
         return true;
     }
@@ -317,6 +298,6 @@ internal sealed class SettingsUiEditor
     private static string Limit(string text)
     {
         if (text.Length <= MaxBufferLength) return text;
-        return text.Substring(0, MaxBufferLength);
+        return text.Substring(0, SettingsTextSelection.Boundary(text, MaxBufferLength));
     }
 }

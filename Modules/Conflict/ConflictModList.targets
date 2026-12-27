@@ -9,6 +9,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\LobbyButtons.cs" Link="Modules\Conflict\Linked\LobbyButtons.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\LobbyInventory.cs" Link="Modules\Conflict\Linked\LobbyInventory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\LobbyNetworkHud.cs" Link="Modules\Conflict\Linked\LobbyNetworkHud.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\LobbyPerfTrace.cs" Link="Modules\Conflict\Linked\LobbyPerfTrace.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\SteamRouteEstimate.cs" Link="Modules\Conflict\Linked\SteamRouteEstimate.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\TeamNetwork.cs" Link="Modules\Conflict\Linked\TeamNetwork.cs" />
 

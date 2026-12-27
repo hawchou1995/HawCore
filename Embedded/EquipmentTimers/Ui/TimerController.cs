@@ -73,6 +73,7 @@ internal static class TimerController
         if (_initialised)
             return;
         _initialised = true;
+        TimerPerfDiagnostics.Reset();
         _budget = Plugin.LogLineBudget;
         _log = new BoundedLog(
             message => Plugin.Instance?.Log.LogInfo(message),
@@ -101,6 +102,7 @@ internal static class TimerController
         _localPlayer = null;
         _slotsDirty = true;
         _initialised = false;
+        TimerPerfDiagnostics.Reset();
         ResetLogGate.Reset();
         System.Array.Clear(ItemProbeWarned, 0, ItemProbeWarned.Length);
         _log = null;
@@ -158,12 +160,14 @@ internal static class TimerController
 
     internal static void Tick(float now)
     {
+        bool timed = false;
         try
         {
             if (!_initialised)
                 Initialize();
             if (!Plugin.Ready)
                 return;
+            timed = TimerPerfDiagnostics.Begin(Plugin.PerformanceTiming != null && Plugin.PerformanceTiming.Value);
 
             int budget = Plugin.LogLineBudget;
             if (budget != _budget)
@@ -180,23 +184,35 @@ internal static class TimerController
                 return;
             }
 
-            if (!EnsureHud(now))
+            long phase = TimerPerfDiagnostics.Stamp();
+            bool hudReady = EnsureHud(now);
+            TimerPerfDiagnostics.Mark(TimerPerfPhase.Hud, phase);
+            if (!hudReady)
             {
                 AdvanceScannerRowsWithoutAnchor(now, Plugin.Policy);
                 HideRows();
                 return;
             }
 
-            if (!EnsureInventory(now))
+            phase = TimerPerfDiagnostics.Stamp();
+            bool inventoryReady = EnsureInventory(now);
+            TimerPerfDiagnostics.Mark(TimerPerfPhase.Inventory, phase);
+            if (!inventoryReady)
             {
                 AdvanceScannerRowsWithoutAnchor(now, Plugin.Policy);
                 HideRows();
                 return;
             }
 
+            phase = TimerPerfDiagnostics.Stamp();
             ScanSlots(now);
+            TimerPerfDiagnostics.Mark(TimerPerfPhase.Scan, phase);
+            phase = TimerPerfDiagnostics.Stamp();
             SyncSlotItems();
+            TimerPerfDiagnostics.Mark(TimerPerfPhase.Items, phase);
+            phase = TimerPerfDiagnostics.Stamp();
             UpdateRows(now);
+            TimerPerfDiagnostics.Mark(TimerPerfPhase.Rows, phase);
         }
         catch (Exception error)
         {
@@ -204,6 +220,10 @@ internal static class TimerController
                 _log.Warn("[hud] update failed: " + error.GetType().Name + ": " + error.Message);
             ResetScannerTrackers();
             HideRows();
+        }
+        finally
+        {
+            if (timed) TimerPerfDiagnostics.End();
         }
     }
 
@@ -699,18 +719,36 @@ internal static class TimerController
             RowReady[i] = false;
             try
             {
-                bool hadLabel = row.HasLabel;
-                bool prepared = PrepareRow(row, now, style, ref _admission);
-                if (prepared && !hadLabel && row.HasLabel)
-                    created++;
-
                 if (row.Kind == TimerKind.MeleeCharge && !GearSampler.CanReadMelee(_player, row.Item))
                 {
-                    // A stale charge can outlive the wield; the next valid sample must be a fresh observation.
+                    // The previous path reset/hid this row after preparing it. Do that same
+                    // reset/hide first, without allocating or rebinding an unusable label.
                     row.Tracker?.Reset();
                     row.Hide();
+                    TimerPerfDiagnostics.Note(TimerPerfCounter.Skip);
                     continue;
                 }
+
+                bool hadLabel = row.HasLabel;
+                // Existing labels keep the old rebind/grace/hide path. Only defer creation
+                // of a label that could not be painted this frame.
+                if (!TimerRowWorkPolicy.ShouldPrepare(hadLabel, row.Kind, Plugin.KindEnabled(row.Kind)))
+                {
+                    if (row.Kind == TimerKind.ScannerRecharge)
+                    {
+                        row.ScannerLogActive = false;
+                        row.Tracker?.Reset();
+                    }
+                    row.Hide();
+                    TimerPerfDiagnostics.Note(TimerPerfCounter.Skip);
+                    continue;
+                }
+
+                long phase = TimerPerfDiagnostics.Stamp();
+                bool prepared = PrepareRow(row, now, style, ref _admission);
+                TimerPerfDiagnostics.Mark(TimerPerfPhase.Prepare, phase);
+                if (prepared && !hadLabel && row.HasLabel)
+                    created++;
 
                 if (!prepared)
                 {
@@ -727,7 +765,9 @@ internal static class TimerController
                 row.NoteAnchorPresent();
 
                 RowReady[i] = true;
+                phase = TimerPerfDiagnostics.Stamp();
                 row.SyncLayout(style);
+                TimerPerfDiagnostics.Mark(TimerPerfPhase.Layout, phase);
             }
             catch (Exception error)
             {
@@ -747,8 +787,10 @@ internal static class TimerController
             TimerSlotRow row = Rows[i];
             try
             {
+                long phase = TimerPerfDiagnostics.Stamp();
                 if (!PaintRow(row, now, style, policy))
                     row.Hide();
+                TimerPerfDiagnostics.Mark(TimerPerfPhase.Paint, phase);
             }
             catch (Exception error)
             {
@@ -765,7 +807,10 @@ internal static class TimerController
             TimerSlotRow row = Rows[i];
             try
             {
-                if (!row.TryMeasureColumnVote(style, out float edge, out float width, out float gap))
+                long phase = TimerPerfDiagnostics.Stamp();
+                bool measured = row.TryMeasureColumnVote(style, out float edge, out float width, out float gap);
+                TimerPerfDiagnostics.Mark(TimerPerfPhase.Measure, phase);
+                if (!measured)
                     continue;
                 ColumnEdges[votes] = edge;
                 ColumnWidths[votes] = width;
@@ -792,7 +837,9 @@ internal static class TimerController
             TimerSlotRow row = Rows[i];
             try
             {
+                long phase = TimerPerfDiagnostics.Stamp();
                 row.PlaceOnColumn(style, columnWorld);
+                TimerPerfDiagnostics.Mark(TimerPerfPhase.Place, phase);
             }
             catch (Exception error)
             {

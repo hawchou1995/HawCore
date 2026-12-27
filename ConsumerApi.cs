@@ -91,23 +91,51 @@ public sealed class HawConsumerApi
         return true;
     }
 
-    public void MarkHandshakeReady(string round, string remoteSender)
+    // True only on the local active host with capture hooks installed and our sink bound.
+    public bool HostKillCaptureActive =>
+        service.IsHost && service.HostKillSessionActive && HostKillCapture.Installed
+        && ReferenceEquals(HostKillCapture.Sink, service.Kills.CaptureSink);
+
+    // Local-host-only supplementary attribution hint; never forwarded over the network.
+    public void HintHostKill(IntPtr enemy, ulong attacker, byte cause, sbyte sleeping)
     {
-        if (!string.IsNullOrWhiteSpace(remoteSender))
-        {
-            service.SetRemoteSender(remoteSender);
-        }
+        if (!HostKillCaptureActive) return;
+        try { HostKillCapture.Hint(enemy, attacker, cause, sleeping); } catch { }
+    }
+
+    public IDisposable SubscribeHostKills(Action<long, long, ushort, ulong, float, byte, bool, sbyte, bool> callback)
+        => service.Kills.Subscribe(callback);
+
+    internal void ResetHandshakeForRehandshake()
+    {
+        Volatile.Write(ref handshake, 0);
+        service.ClearRemoteSenderForRehandshake();
+    }
+    public void MarkHandshakeReady(string round, string remoteSender)
+        => MarkHandshakeReady(round, remoteSender, 0);
+
+    public void MarkHandshakeReady(string round, string remoteSender, int negotiatedMinor)
+    {
         if (!string.Equals(service.CurrentRound.Value, round ?? string.Empty, StringComparison.Ordinal))
         {
             service.StartNewRound(new RoundId(round ?? string.Empty));
+        }
+        service.SetHostSessionPolicy(negotiatedMinor);
+        if (!string.IsNullOrWhiteSpace(remoteSender))
+        {
+            service.SetRemoteSender(remoteSender);
         }
         Volatile.Write(ref handshake, 1);
         log?.Invoke($"[HawCore] handshake Ready; round={round}; Host health exposure enabled (Host/non-stale only)");
     }
 
-    public void MarkHandshakeFailed(string reason)
+    public void MarkHandshakeFailed(string reason) => MarkHandshakeFailed(reason, true);
+
+    internal void MarkHandshakeFailed(string reason, bool retireSessionToken)
     {
         Volatile.Write(ref handshake, 2);
+        if (retireSessionToken) service.ClearRemoteSender();
+        else service.ClearRemoteSenderForRehandshake();
         log?.Invoke("[HawCore] handshake failed/degraded: " + (reason ?? "unknown"));
     }
 
@@ -117,6 +145,10 @@ public sealed class HawConsumerApi
         service.ClearRemoteSender();
         log?.Invoke("[HawCore] handshake state reset to None; Host health exposure disabled");
     }
+
+    // Only called from the verified handshake ACK path after sender/round/capability checks.
+    internal bool BindVerifiedHostSessionToken(long token) => service.AcceptHostSessionToken(token);
+    internal string? VerifiedSender => service.VerifiedSender;
 }
 
 
@@ -132,19 +164,38 @@ public sealed class HandshakeBinding
     }
 
     public void Apply(HandshakeTransportState state, string round, string remoteSender)
+        => Apply(state, round, remoteSender, null);
+
+    internal void ApplyHostSessionToken(string round, string sender, long token)
+    {
+        if (token == 0L || string.IsNullOrWhiteSpace(sender)) return;
+        if (!string.Equals(consumer.Round, round ?? string.Empty, StringComparison.Ordinal)) return;
+        if (consumer.VerifiedSender != null
+            && !HawNetworkCoordinator.SameSender(consumer.VerifiedSender, sender)) return;
+        consumer.BindVerifiedHostSessionToken(token);
+    }
+    public void Apply(HandshakeTransportState state, string round, string remoteSender, HawVersion? negotiated)
     {
         if (state == HandshakeTransportState.Ready)
         {
-            consumer.MarkHandshakeReady(round, remoteSender);
+            consumer.MarkHandshakeReady(round, remoteSender, negotiated?.Minor ?? 0);
         }
         else if (state == HandshakeTransportState.Rejected || state == HandshakeTransportState.TimedOut)
         {
-            consumer.MarkHandshakeFailed(state.ToString());
+            // Same host / same round retry failure only disables reads and clears stale health;
+            // host migration, round change or a different verified sender still retires the token.
+            bool sameSession = string.Equals(consumer.Round, round ?? string.Empty, StringComparison.Ordinal)
+                && (string.IsNullOrWhiteSpace(remoteSender)
+                    || string.Equals(consumer.VerifiedSender, remoteSender, StringComparison.Ordinal)
+                    || (consumer.VerifiedSender != null
+                        && HawNetworkCoordinator.SameSender(consumer.VerifiedSender, remoteSender)));
+            consumer.MarkHandshakeFailed(state.ToString(), !sameSession);
         }
     }
 
-    public void Reset()
+    public void Reset(bool retireSessionToken = true)
     {
-        consumer.ResetHandshake();
+        if (retireSessionToken) consumer.ResetHandshake();
+        else consumer.ResetHandshakeForRehandshake();
     }
 }

@@ -26,13 +26,49 @@ internal static class SettingsUiSearch
         }
         if (field == null) return false;
 
-        if (byTitle && Contains(field.Label, needle)) return true;
+        if (byTitle)
+        {
+            if (Contains(field.Label, needle)) return true;
+            for (int i = 0; i < field.SearchTerms.Count; i++)
+            {
+                if (Contains(field.SearchTerms[i], needle)) return true;
+            }
+        }
         if (byDescription)
         {
             if (Contains(field.Help, needle)) return true;
             if (Contains(RawDescription(field), needle)) return true;
         }
         if (byKey && Contains(field.KeyRaw, needle)) return true;
+        return false;
+    }
+
+
+    /// <summary>自定义设置入口匹配规则：分类标签→模组范围，标题+关键词→标题范围，描述→描述范围，入口 Id→Key 范围。</summary>
+    internal static bool MatchesEntry(
+        string? categoryLabel,
+        SettingsUiCustomEntry? entry,
+        string? query,
+        bool byModule,
+        bool byTitle,
+        bool byDescription,
+        bool byKey)
+    {
+        if (entry == null || string.IsNullOrWhiteSpace(query)) return false;
+        string needle = query.Trim();
+        if (needle.Length == 0) return false;
+
+        if (byModule && Contains(categoryLabel ?? string.Empty, needle)) return true;
+        if (byTitle)
+        {
+            if (Contains(entry.Label, needle)) return true;
+            for (int i = 0; i < entry.SearchTerms.Count; i++)
+            {
+                if (Contains(entry.SearchTerms[i], needle)) return true;
+            }
+        }
+        if (byDescription && Contains(entry.Description, needle)) return true;
+        if (byKey && Contains(entry.Id, needle)) return true;
         return false;
     }
 
@@ -61,6 +97,16 @@ internal sealed class SettingsUiSearchState
 
     internal string Query { get; private set; } = string.Empty;
     internal int Cursor { get; private set; }
+    private int anchor = -1;
+    internal bool HasSelection => anchor >= 0 && anchor != Cursor;
+    internal int SelectionStart => HasSelection ? Math.Min(anchor, Cursor) : Cursor;
+    internal int SelectionEnd => HasSelection ? Math.Max(anchor, Cursor) : Cursor;
+    internal int SelectionAnchor => anchor >= 0 ? anchor : Cursor;
+    internal string SelectedText => Query.Substring(SelectionStart, SelectionEnd - SelectionStart);
+    internal void SelectAll() => SelectRange(0, Query.Length);
+    internal void SelectRange(int start, int end) { anchor = SettingsTextSelection.Boundary(Query, start); Cursor = SettingsTextSelection.Boundary(Query, end); }
+    private bool DeleteSelection() { if (!HasSelection) return false; int at = SelectionStart; Query = Query.Remove(at, SelectionEnd - at); Cursor = at; anchor = -1; Revision++; return true; }
+
     internal bool Focused { get; private set; }
     internal bool ByModule { get; private set; } = true;
     internal bool ByTitle { get; private set; } = true;
@@ -81,6 +127,7 @@ internal sealed class SettingsUiSearchState
     internal void Blur()
     {
         Focused = false;
+        anchor = -1;
     }
 
     internal void Clear()
@@ -88,6 +135,7 @@ internal sealed class SettingsUiSearchState
         if (Query.Length == 0 && Cursor == 0) return;
         Query = string.Empty;
         Cursor = 0;
+        anchor = -1;
         Revision++;
     }
 
@@ -95,7 +143,9 @@ internal sealed class SettingsUiSearchState
     {
         Query = string.Empty;
         Cursor = 0;
+        anchor = -1;
         Focused = false;
+        anchor = -1;
         ByModule = true;
         ByTitle = true;
         ByDescription = true;
@@ -108,85 +158,46 @@ internal sealed class SettingsUiSearchState
     internal void ToggleByDescription() { ByDescription = !ByDescription; Revision++; }
     internal void ToggleByKey() { ByKey = !ByKey; Revision++; }
 
-    internal void Insert(char c)
-    {
-        if (char.IsControl(c) || Query.Length >= MaxQueryLength) return;
-        Cursor = Clamp(Cursor);
-        Query = Query.Insert(Cursor, c.ToString());
-        Cursor++;
-        Revision++;
-    }
+    internal void Insert(char c) { if (!char.IsControl(c)) InsertText(c.ToString()); }
 
     internal void InsertText(string? text)
     {
         if (string.IsNullOrEmpty(text)) return;
         var builder = new StringBuilder(Query);
-        int cursor = Clamp(Cursor);
+        int cursor = SelectionStart;
+        if (HasSelection) builder.Remove(cursor, SelectionEnd - cursor);
         bool changed = false;
-        foreach (char c in text!)
+        for (int i=0; i<text!.Length; i++)
         {
-            if (c == '\r' || c == '\n' || char.IsControl(c)) continue;
-            if (builder.Length >= MaxQueryLength) break;
-            builder.Insert(cursor, c);
-            cursor++;
-            changed = true;
+            char c = text[i];
+            if (char.IsControl(c)) continue;
+            int count = char.IsHighSurrogate(c) ? (i+1<text.Length && char.IsLowSurrogate(text[i+1]) ? 2 : 0) : char.IsLowSurrogate(c) ? 0 : 1;
+            if (count == 0) continue;
+            if (builder.Length + count > MaxQueryLength) break;
+            builder.Insert(cursor, text.Substring(i,count)); cursor += count; i += count-1; changed = true;
         }
         if (!changed) return;
         Query = builder.ToString();
         Cursor = cursor;
+        anchor = -1;
         Revision++;
     }
 
     internal void Backspace()
     {
-        if (Cursor <= 0 || Query.Length == 0) return;
-        Cursor = Clamp(Cursor);
-        if (Cursor <= 0) return;
-        int remove = 1;
-        if (Cursor >= 2 && char.IsLowSurrogate(Query[Cursor - 1]) && char.IsHighSurrogate(Query[Cursor - 2]))
-        {
-            remove = 2;
-        }
-        Query = Query.Remove(Cursor - remove, remove);
-        Cursor -= remove;
-        Revision++;
+        if (DeleteSelection() || Cursor <= 0) return;
+        int at = SettingsTextSelection.Previous(Query, Cursor);
+        Query = Query.Remove(at, Cursor - at); Cursor = at; anchor = -1; Revision++;
     }
-
     internal void Delete()
     {
-        if (Cursor >= Query.Length) return;
-        Cursor = Clamp(Cursor);
-        int remove = 1;
-        if (Cursor + 1 < Query.Length && char.IsHighSurrogate(Query[Cursor]) && char.IsLowSurrogate(Query[Cursor + 1]))
-        {
-            remove = 2;
-        }
-        Query = Query.Remove(Cursor, remove);
-        Revision++;
+        if (DeleteSelection() || Cursor >= Query.Length) return;
+        Query = Query.Remove(Cursor, SettingsTextSelection.Next(Query, Cursor) - Cursor); anchor = -1; Revision++;
     }
-
-    internal void MoveLeft()
-    {
-        if (Cursor <= 0) return;
-        Cursor = Clamp(Cursor) - 1;
-        if (Cursor > 0 && char.IsLowSurrogate(Query[Cursor]) && char.IsHighSurrogate(Query[Cursor - 1]))
-        {
-            Cursor--;
-        }
-    }
-
-    internal void MoveRight()
-    {
-        if (Cursor >= Query.Length) return;
-        Cursor = Clamp(Cursor) + 1;
-        if (Cursor < Query.Length && char.IsLowSurrogate(Query[Cursor]) && char.IsHighSurrogate(Query[Cursor - 1]))
-        {
-            Cursor++;
-        }
-    }
-
-    internal void Home() => Cursor = 0;
-    internal void End() => Cursor = Query.Length;
+    internal void MoveLeft() { Cursor = HasSelection ? SelectionStart : SettingsTextSelection.Previous(Query, Cursor); anchor = -1; }
+    internal void MoveRight() { Cursor = HasSelection ? SelectionEnd : SettingsTextSelection.Next(Query, Cursor); anchor = -1; }
+    internal void Home() { Cursor = 0; anchor = -1; }
+    internal void End() { Cursor = Query.Length; anchor = -1; }
 
     private int Clamp(int value) => Math.Max(0, Math.Min(Query.Length, value));
 }

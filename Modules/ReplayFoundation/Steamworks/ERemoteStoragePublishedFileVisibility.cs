@@ -1,0 +1,10 @@
+#nullable disable warnings
+namespace HawReplaySteamworks;
+
+public enum ERemoteStoragePublishedFileVisibility
+{
+	k_ERemoteStoragePublishedFileVisibilityPublic,
+	k_ERemoteStoragePublishedFileVisibilityFriendsOnly,
+	k_ERemoteStoragePublishedFileVisibilityPrivate,
+	k_ERemoteStoragePublishedFileVisibilityUnlisted
+}

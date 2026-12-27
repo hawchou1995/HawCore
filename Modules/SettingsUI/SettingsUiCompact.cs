@@ -141,9 +141,11 @@ internal static class SettingsUiCompactLayout
         for (int i = items.Count - 1; i >= 0; i--)
         {
             var item = items[i];
-            if (!IsCompactRow(item)) continue;
             if (item.Rect.yMax <= visibleContent.y || item.Rect.y >= visibleContent.yMax) continue;
-            if (TitleRect(item.Rect).Contains(contentPointer))
+            SettingsUiRect title;
+            if (IsCompactRow(item)) title = TitleRect(item.Rect);
+            else if (!SettingsUiProfileRowLayout.TryTooltipTitle(item, out title)) continue;
+            if (title.Contains(contentPointer))
             {
                 target = item;
                 return true;
@@ -168,10 +170,20 @@ internal static class SettingsUiCompactLayout
         return height;
     }
 
-    internal static SettingsUiTooltipLayout PlaceTooltip(SettingsUiPoint anchor, float titleHeight, float helpHeight, SettingsUiRect bounds)
+    internal static SettingsUiTooltipLayout PlaceTooltip(SettingsUiPoint anchor, float titleHeight, float helpHeight, SettingsUiRect bounds,
+        float? requestedWidth = null, bool clampHeight = false)
     {
-        float boxWidth = TooltipBoxWidth(bounds.width);
+        float boxWidth = requestedWidth.HasValue
+            ? Math.Min(requestedWidth.Value, Math.Max(0f, bounds.width - TooltipScreenMargin * 2f))
+            : TooltipBoxWidth(bounds.width);
         if (boxWidth <= 0f) return SettingsUiTooltipLayout.Empty;
+        if (clampHeight)
+        {
+            float available = bounds.height - 2f * TooltipScreenMargin - 2f * TooltipPad;
+            if (available <= 0f) return SettingsUiTooltipLayout.Empty;
+            titleHeight = Math.Min(titleHeight, available);
+            helpHeight = Math.Min(helpHeight, Math.Max(0f, available - titleHeight - TooltipTitleGap));
+        }
         float boxHeight = TooltipBoxHeight(titleHeight, helpHeight);
         float minX = bounds.x + TooltipScreenMargin;
         float maxX = bounds.xMax - TooltipScreenMargin - boxWidth;
@@ -230,6 +242,7 @@ public sealed partial class SettingsUiBehaviour
 {
     private GUIStyle? compactTipTitleStyle;
     private GUIStyle? compactTipHelpStyle;
+    private readonly ProfileTooltipPager profileTooltip = new();
 
     [HideFromIl2Cpp]
     private void AddGroup(string label, float width, ref float y)
@@ -291,40 +304,140 @@ public sealed partial class SettingsUiBehaviour
     }
 
     [HideFromIl2Cpp]
+    private bool TrySettingTitleHit(Vector2 mouse, out SettingsUiItem? item)
+    {
+        item=null;
+        if (editor.Active || ProfileEditing || draggingScroll || DropdownOpen || !contentRect.Contains(mouse)) return false;
+        if (SettingsUiCompactLayout.IsScrollbarZone(mouse, contentRect, nav.MaxScroll > 0f)) return false;
+        var pointer=SettingsUiCompactLayout.ToContentPointer(mouse,contentRect,nav.Scroll);
+        var visible=new Rect(0f,nav.Scroll,contentRect.width,contentRect.height);
+        return SettingsUiCompactLayout.TryFindTitleHit(pointer,visible,items,out item)&&item!=null;
+    }
+
+    [HideFromIl2Cpp]
+    private static bool IsProfileTooltip(SettingsUiItem item)
+        => item.Kind==SettingsUiItemKind.ProfileRow||item.Kind==SettingsUiItemKind.ProfileSearchHit;
+
+    [HideFromIl2Cpp]
+    private ProfileTooltipKey ProfileHelpKey(SettingsUiItem item,string help)
+    {
+        var entry=item.ProfileEntry??item.ProfileHit?.Entry;
+        return new ProfileTooltipKey((int)item.Kind,entry?.FileName??string.Empty,entry?.Section??string.Empty,
+            entry?.Key??string.Empty,item.Text,help,item.Rect.y,item.Rect.width,nav.Scroll,contentRect.x,contentRect.y,
+            contentRect.width,contentRect.height,Screen.width,Screen.height);
+    }
+
+    [HideFromIl2Cpp]
+    private bool TryProfileTooltipWheel(float delta,Vector2 mouse)
+    {
+        if(nativeDown||pendingClick||!profileTooltip.HasOverflow) return false;
+        bool shifted;
+        try { shifted=Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift); }
+        catch(Exception) { return false; }
+        if(!shifted||!TrySettingTitleHit(mouse,out var item)||item==null||!IsProfileTooltip(item)) return false;
+        string help=SettingsUiProfileRowLayout.Help(item);
+        return profileTooltip.TryTurn(ProfileHelpKey(item,help),true,delta);
+    }
+
+    [HideFromIl2Cpp]
     private void DrawSettingTooltip(Vector2 mouse)
     {
-        // 编辑器/按键捕获属于弹出层，滚动拖拽与滚动条也不显示浮层。
-        if (editor.Active || draggingScroll) return;
-        if (!contentRect.Contains(mouse)) return;
-        if (SettingsUiCompactLayout.IsScrollbarZone(mouse, contentRect, nav.MaxScroll > 0f)) return;
-
-        // 屏幕坐标 + 滚动偏移只换算一次；后续命中与可见性都在内容坐标系中判断。
-        var contentPointer = SettingsUiCompactLayout.ToContentPointer(mouse, contentRect, nav.Scroll);
-        var visibleContent = new Rect(0f, nav.Scroll, contentRect.width, contentRect.height);
-        if (!SettingsUiCompactLayout.TryFindTitleHit(contentPointer, visibleContent, items, out var item) || item == null)
+        if (!TrySettingTitleHit(mouse,out var item)||item==null)
+        { profileTooltip.Clear(); return; }
+        if(IsProfileTooltip(item))
+        {
+            string help=SettingsUiProfileRowLayout.Help(item);
+            if(string.IsNullOrWhiteSpace(help)){profileTooltip.Clear();return;}
+            DrawProfileDescriptionTooltip(mouse,item,help);
             return;
-        var field = item.Field;
-        if (field == null) return;
+        }
+        profileTooltip.Clear();
+        var field=item.Field;
+        if(field==null) return;
+        // Ordinary configuration tooltip behavior is unchanged.
+        var bounds=new Rect(0f,0f,Screen.width,Screen.height);
+        float boxWidth=SettingsUiCompactLayout.TooltipBoxWidth(bounds.width);
+        if(boxWidth<=0f) return;
+        float wrapWidth=SettingsUiCompactLayout.TooltipWrapWidth(boxWidth);
+        var titleStyle=CompactTipTitleStyle();
+        var helpStyle=CompactTipHelpStyle();
+        float titleHeight=MeasureTooltipHeight(item.Text,wrapWidth,titleStyle,SettingsUiTheme.FontBody);
+        float helpHeight=MeasureTooltipHeight(field.Help,wrapWidth,helpStyle,SettingsUiTheme.FontSmall);
+        if(titleHeight<=0f&&helpHeight<=0f) return;
+        var tip=SettingsUiCompactLayout.PlaceTooltip(mouse,titleHeight,helpHeight,bounds);
+        if(tip.Box.width<=0f||tip.Box.height<=0f) return;
+        Fill(tip.Box,ToColor(SettingsUiTheme.Surface,0.99f));
+        Border(tip.Box,ToColor(SettingsUiTheme.Accent));
+        if(titleHeight>0f) Text(tip.Title,item.Text,titleStyle,ToColor(SettingsUiTheme.Accent));
+        if(tip.Help.height>0f) Text(tip.Help,field.Help,helpStyle,ToColor(SettingsUiTheme.Quiet));
+    }
 
-        var bounds = new Rect(0f, 0f, Screen.width, Screen.height);
-        float boxWidth = SettingsUiCompactLayout.TooltipBoxWidth(bounds.width);
-        if (boxWidth <= 0f) return;
-        float wrapWidth = SettingsUiCompactLayout.TooltipWrapWidth(boxWidth);
+    [HideFromIl2Cpp]
+    private void DrawProfileDescriptionTooltip(Vector2 mouse,SettingsUiItem item,string help)
+    {
+        var bounds=new Rect(0f,0f,Screen.width,Screen.height);
+        var key=ProfileHelpKey(item,help);
+        var titleStyle=CompactTipTitleStyle();var helpStyle=CompactTipHelpStyle();
+        // At most one current hovered description has measurements. Unchanged frames need no CalcHeight.
+        if(!profileTooltip.TryGet(key,out var plan))
+        {
+            double now=Time.realtimeSinceStartup;
+            if(!profileTooltip.CanMeasure(key,now)) { DrawUnmeasuredProfileDescription(mouse,bounds);return; }
+            float width=SettingsUiCompactLayout.TooltipBoxWidth(bounds.width);
+            if(width<=0f)return;
+            float wrap=SettingsUiCompactLayout.TooltipWrapWidth(width);
+            if(!TryMeasureTooltipHeight(item.Text,wrap,titleStyle,out float title)||!TryMeasureTooltipHeight(help,wrap,helpStyle,out float full))
+            {
+                profileTooltip.AcceptMeasurement(key,default,false,now);
+                DrawUnmeasuredProfileDescription(mouse,bounds);return;
+            }
+            float available=bounds.height-2f*SettingsUiCompactLayout.TooltipScreenMargin-2f*SettingsUiCompactLayout.TooltipPad;
+            if(title+SettingsUiCompactLayout.TooltipTitleGap+full>available)
+            {
+                float wide=bounds.width-2f*SettingsUiCompactLayout.TooltipScreenMargin;
+                if(wide>width)
+                {
+                    width=wide;wrap=SettingsUiCompactLayout.TooltipWrapWidth(width);
+                    if(!TryMeasureTooltipHeight(item.Text,wrap,titleStyle,out title)||!TryMeasureTooltipHeight(help,wrap,helpStyle,out full))
+                    {
+                        profileTooltip.AcceptMeasurement(key,default,false,now);
+                        DrawUnmeasuredProfileDescription(mouse,bounds);return;
+                    }
+                }
+            }
+            float line=SettingsUiTheme.FontSmall+7f;
+            try{line=Math.Max(line,helpStyle.lineHeight+2f);}catch(Exception){}
+            plan=ProfileTooltipPlan.Create(width,title,full,available,SettingsUiCompactLayout.TooltipTitleGap,line,SettingsUiTheme.FontTiny+8f);
+            profileTooltip.AcceptMeasurement(key,plan,true,now);
+        }
+        if(!plan.IsValid) return;
+        var tip=SettingsUiCompactLayout.PlaceTooltip(mouse,plan.TitleHeight,plan.ViewHeight+plan.HintHeight,bounds,plan.Width,clampHeight:true);
+        if(tip.Box.width<=0f||tip.Box.height<=0f) return;
+        Fill(tip.Box,ToColor(SettingsUiTheme.Surface,0.99f));
+        Border(tip.Box,ToColor(SettingsUiTheme.Accent));
+        if(plan.TitleHeight>0f) Text(tip.Title,item.Text,titleStyle,ToColor(SettingsUiTheme.Accent));
+        if(!plan.Overflow)
+        { Text(tip.Help,help,helpStyle,ToColor(SettingsUiTheme.Quiet));return; }
+        // Offset the original measured label within its own clipping group. Every page can reach the end;
+        // the tooltip still creates no interactive controls, and ordinary wheel input remains untouched.
+        var helpRect=new Rect(tip.Help.x,tip.Help.y,tip.Help.width,plan.ViewHeight);
+        GUI.BeginGroup(helpRect);
+        try
+        {
+            Text(new Rect(0f,-plan.Offset(profileTooltip.Page),helpRect.width,plan.FullHelpHeight),help,helpStyle,ToColor(SettingsUiTheme.Quiet));
+        }
+        finally { GUI.EndGroup(); }
+        Text(new Rect(tip.Help.x,helpRect.yMax,tip.Help.width,plan.HintHeight),profileTooltip.Hint,styleTiny,ToColor(SettingsUiTheme.Accent));
+    }
 
-        var titleStyle = CompactTipTitleStyle();
-        var helpStyle = CompactTipHelpStyle();
-        float titleHeight = MeasureTooltipHeight(item.Text, wrapWidth, titleStyle, SettingsUiTheme.FontBody);
-        float helpHeight = MeasureTooltipHeight(field.Help, wrapWidth, helpStyle, SettingsUiTheme.FontSmall);
-        if (titleHeight <= 0f && helpHeight <= 0f) return;
-
-        var tip = SettingsUiCompactLayout.PlaceTooltip(mouse, titleHeight, helpHeight, bounds);
-        if (tip.Box.width <= 0f || tip.Box.height <= 0f) return;
-
-        // 只绘制，不调用 Event.Use，也不创建可交互控件，因此不会吞掉点击。
-        Fill(tip.Box, ToColor(SettingsUiTheme.Surface, 0.99f));
-        Border(tip.Box, ToColor(SettingsUiTheme.Accent));
-        if (titleHeight > 0f) Text(tip.Title, item.Text, titleStyle, ToColor(SettingsUiTheme.Accent));
-        if (helpHeight > 0f) Text(tip.Help, field.Help, helpStyle, ToColor(SettingsUiTheme.Quiet));
+    [HideFromIl2Cpp]
+    private void DrawUnmeasuredProfileDescription(Vector2 mouse,Rect bounds)
+    {
+        var tip=SettingsUiCompactLayout.PlaceTooltip(mouse,0f,SettingsUiTheme.FontSmall+10f,bounds,clampHeight:true);
+        if(tip.Box.width<=0f||tip.Box.height<=0f||tip.Help.height<=0f)return;
+        Fill(tip.Box,ToColor(SettingsUiTheme.Surface,0.99f));
+        Border(tip.Box,ToColor(SettingsUiTheme.Accent));
+        Text(tip.Help,"说明测量未确认，自动重试…",styleSmall,ToColor(SettingsUiTheme.Quiet));
     }
 
     [HideFromIl2Cpp]
@@ -333,6 +446,7 @@ public sealed partial class SettingsUiBehaviour
         if (compactTipTitleStyle == null)
         {
             compactTipTitleStyle = MakeStyle(styleBold, SettingsUiTheme.FontBody, TextAnchor.UpperLeft, FontStyle.Bold, true);
+            compactTipTitleStyle.fixedWidth=compactTipTitleStyle.fixedHeight=0f;
         }
         return compactTipTitleStyle;
     }
@@ -343,6 +457,7 @@ public sealed partial class SettingsUiBehaviour
         if (compactTipHelpStyle == null)
         {
             compactTipHelpStyle = MakeStyle(styleBold, SettingsUiTheme.FontSmall, TextAnchor.UpperLeft, FontStyle.Normal, true);
+            compactTipHelpStyle.fixedWidth=compactTipHelpStyle.fixedHeight=0f;
         }
         return compactTipHelpStyle;
     }
@@ -350,20 +465,24 @@ public sealed partial class SettingsUiBehaviour
     [HideFromIl2Cpp]
     private static float MeasureTooltipHeight(string text, float width, GUIStyle style, int fontSize)
     {
-        if (string.IsNullOrEmpty(text)) return 0f;
-        float measured = 0f;
+        // Ordinary hover retains legacy estimated fallback, profile paging does not accept estimates.
+        return TryMeasureTooltipHeight(text,width,style,out float measured) ? measured :
+            Mathf.Ceil(SettingsUiCompactLayout.FallbackTextHeight(text,width,fontSize));
+    }
+
+    [HideFromIl2Cpp]
+    private static bool TryMeasureTooltipHeight(string text,float width,GUIStyle style,out float measured)
+    {
+        measured=0f;
+        if(string.IsNullOrEmpty(text))return true;
+        if(!float.IsFinite(width)||width<=0f)return false;
         try
         {
-            measured = style.CalcHeight(new GUIContent(text), Mathf.Max(1f, width));
+            float native=style.CalcHeight(new GUIContent(text),Mathf.Max(1f,width));
+            if(!float.IsFinite(native)||native<=0f)return false;
+            measured=Mathf.Ceil(native);
+            return float.IsFinite(measured)&&measured>0f;
         }
-        catch (Exception)
-        {
-            measured = 0f;
-        }
-        if (!float.IsFinite(measured) || measured <= 0f)
-        {
-            measured = SettingsUiCompactLayout.FallbackTextHeight(text, width, fontSize);
-        }
-        return Mathf.Ceil(measured);
+        catch(Exception){return false;}
     }
 }
