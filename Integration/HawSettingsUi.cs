@@ -39,7 +39,7 @@ public static class HawSettingsUi
 
     /// <summary>
     /// 注册或更新一个设置入口（无需先走六参 Register、不创建配置文件、不带总开关）。
-    /// 入口显示在 categoryKey 分类列表顶部；也可被全局搜索命中（标题+searchTerms→标题范围，描述→描述范围，Id→Key 范围，分类名→模组范围）。
+    /// 入口默认显示在 categoryKey 分类列表顶部；当 id 为“模块 ID + .editor”且与模块同分类时，分类页与模块详情页会把它联排到模块行/总开关旁。也可被全局搜索命中（标题+searchTerms→标题范围，描述→描述范围，Id→Key 范围，分类名→模组范围）。
     /// 点击入口会先关闭 HawCore 模态面板并恢复原生输入，再执行 onActivate（适合打开模组自己的编辑器窗口）；onActivate 异常被隔离并记入 HawSettings.Errors。
     /// actionLabel：右侧按钮文案（空白回退“打开”）；searchTerms：附加搜索关键词（可传 null）。同 id 重复调用原位更新，返回 true 表示新建。
     /// </summary>

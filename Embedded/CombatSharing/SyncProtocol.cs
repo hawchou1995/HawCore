@@ -1361,6 +1361,11 @@ internal sealed class SupplyEvidenceLedger
     private readonly Chain[] _chains = new Chain[MaxChains];
     private readonly ulong[] _withdrawnOwner = new ulong[MaxWithdrawnOwners];
     private readonly byte[] _withdrawnMask = new byte[MaxWithdrawnOwners];
+    // Display-only cleanup marker: known bits the real chains held when a cleanup Forget/WithdrawAndClear
+    // dropped them. Any newer report for the owner, a protection clear/host switch/restart or a new run
+    // invalidates it, so it never outlives the cleanup that made it.
+    private readonly ulong[] _cleanupOwner = new ulong[MaxWithdrawnOwners];
+    private readonly byte[] _cleanupMask = new byte[MaxWithdrawnOwners];
     private int _count;
 
     public int ChainCount => _count;
@@ -1380,7 +1385,7 @@ internal sealed class SupplyEvidenceLedger
         _withdrawnMask[free] = bits;
     }
 
-    private byte WithdrawnOf(ulong owner)
+    public byte WithdrawnOf(ulong owner)
     {
         if (owner == 0UL) return 0;
         for (int i = 0; i < MaxWithdrawnOwners; i++)
@@ -1392,6 +1397,68 @@ internal sealed class SupplyEvidenceLedger
     {
         Array.Clear(_withdrawnOwner, 0, _withdrawnOwner.Length);
         Array.Clear(_withdrawnMask, 0, _withdrawnMask.Length);
+    }
+
+    private void LatchCleanup(ulong owner, byte bits)
+    {
+        bits &= KnownAll;
+        if (owner == 0UL || bits == 0) return;
+        int free = -1;
+        for (int i = 0; i < MaxWithdrawnOwners; i++)
+        {
+            if (_cleanupOwner[i] == owner) { _cleanupMask[i] |= bits; return; }
+            if (free < 0 && _cleanupOwner[i] == 0UL) free = i;
+        }
+        if (free < 0) free = 0;
+        _cleanupOwner[free] = owner;
+        _cleanupMask[free] = bits;
+    }
+
+    private void ClearCleanup(ulong owner)
+    {
+        if (owner == 0UL) return;
+        for (int i = 0; i < MaxWithdrawnOwners; i++)
+            if (_cleanupOwner[i] == owner) { _cleanupOwner[i] = 0UL; _cleanupMask[i] = 0; return; }
+    }
+
+    private void ClearCleanupAll()
+    {
+        Array.Clear(_cleanupOwner, 0, _cleanupOwner.Length);
+        Array.Clear(_cleanupMask, 0, _cleanupMask.Length);
+    }
+
+    public byte CleanupOf(ulong owner)
+    {
+        if (owner == 0UL) return 0;
+        for (int i = 0; i < MaxWithdrawnOwners; i++)
+            if (_cleanupOwner[i] == owner) return _cleanupMask[i];
+        return 0;
+    }
+
+    // Union of the latest Known bits the real chains currently carry for one owner (diagnostics only).
+    public byte KnownOf(ulong owner)
+    {
+        byte bits = 0;
+        for (int i = 0; i < _count; i++)
+            if (_chains[i].Owner == owner) bits |= (byte)(_chains[i].Known & KnownAll);
+        return bits;
+    }
+
+    public int CopyOwners(ulong[] buffer)
+    {
+        if (buffer == null) return 0;
+        int count = 0;
+        for (int i = 0; i < _count && count < buffer.Length; i++) AddOwner(buffer, ref count, _chains[i].Owner);
+        for (int i = 0; i < MaxWithdrawnOwners && count < buffer.Length; i++)
+            if (_cleanupMask[i] != 0) AddOwner(buffer, ref count, _cleanupOwner[i]);
+        return count;
+    }
+
+    private static void AddOwner(ulong[] buffer, ref int count, ulong owner)
+    {
+        if (owner == 0UL) return;
+        for (int i = 0; i < count; i++) if (buffer[i] == owner) return;
+        if (count < buffer.Length) buffer[count++] = owner;
     }
 
     // ---------------------------------------------------------------- inbound kind7 report
@@ -1416,7 +1483,12 @@ internal sealed class SupplyEvidenceLedger
         }
 
         int index = Find(sender, report.Flags, report.Owner);
-        if (index < 0) return Insert(sender, in report);
+        if (index < 0)
+        {
+            if (!Insert(sender, in report)) return false;
+            ClearCleanup(report.Owner);
+            return true;
+        }
 
         Chain held = _chains[index];
         if (report.Revision <= held.Revision) return false;       // duplicate or out-of-order within the generation
@@ -1434,6 +1506,7 @@ internal sealed class SupplyEvidenceLedger
         if (report.Medical > held.Medical) held.Medical = report.Medical;
         held.Known = report.Known;
         _chains[index] = held;
+        ClearCleanup(report.Owner);
         return true;
     }
 
@@ -1452,14 +1525,18 @@ internal sealed class SupplyEvidenceLedger
 
     // Drops every chain sent by or about `peer`: a member replaced in a seat, a departed member, an old host
     // after migration. Nothing the peer said - or that was said about the peer - can come back.
-    public bool Forget(ulong peer)
+    public bool Forget(ulong peer) => Forget(peer, false);
+
+    public bool Forget(ulong peer, bool cleanup)
     {
         if (peer == 0UL) return false;
+        if (!cleanup) ClearCleanupAll();
         bool removed = false;
         for (int i = 0; i < _count; )
         {
             if (_chains[i].Sender == peer || _chains[i].Owner == peer)
             {
+                if (cleanup) LatchCleanup(_chains[i].Owner, _chains[i].Known);
                 LatchWithdrawn(_chains[i].Owner, _chains[i].Known);
                 _count--;
                 _chains[i] = _chains[_count];
@@ -1479,13 +1556,21 @@ internal sealed class SupplyEvidenceLedger
         Array.Clear(_chains, 0, _chains.Length);
         _count = 0;
         ClearWithdrawn();
+        ClearCleanupAll();
     }
 
     // Host migration, role/roster change or host restart: every chain goes and every confirmation it held
     // is latched as withdrawn, so a later complete split cannot resurrect an invalidated zero.
-    public void WithdrawAndClear()
+    public void WithdrawAndClear() => WithdrawAndClear(false);
+
+    public void WithdrawAndClear(bool cleanup)
     {
-        for (int i = 0; i < _count; i++) LatchWithdrawn(_chains[i].Owner, _chains[i].Known);
+        if (!cleanup) ClearCleanupAll();
+        for (int i = 0; i < _count; i++)
+        {
+            if (cleanup) LatchCleanup(_chains[i].Owner, _chains[i].Known);
+            LatchWithdrawn(_chains[i].Owner, _chains[i].Known);
+        }
         Array.Clear(_chains, 0, _chains.Length);
         _count = 0;
     }

@@ -2,7 +2,7 @@
 
 本文面向依赖 HawCore 的第三方模组，说明如何在**不修改 HawCore 本体、不引用 internal 成员**的前提下，通过公开的 `HawCore.HawSettingsUi` 与原有六参 `HawCore.HawSettings.Register` 扩展设置页。
 
-> 版本说明：当前源码工程版本为 **1.1.9**（`HawCore.csproj`）。`HawSettingsUi` 等扩展接口自 **1.1.9** 起随包发布，旧版已发布的 1.1.8 不包含这些 API。接入前请确认目标 `HawCore.dll` 版本不低于 1.1.9，且其中存在 `HawCore.HawSettingsUi` 类型。
+> 版本说明：当前源码工程版本为 **1.3.28**（`HawCore.csproj`）。`HawSettingsUi` 等扩展接口自 **1.1.9** 起随包发布，旧版已发布的 1.1.8 不包含这些 API。接入前请确认目标 `HawCore.dll` 版本不低于 1.1.9，且其中存在 `HawCore.HawSettingsUi` 类型。
 
 ## 1. 硬依赖
 
@@ -147,6 +147,8 @@ internal static class MyModReflectionBridge
 | `UnregisterEntry(id)` | 注销设置入口 | 存在并删除 `true` |
 | `RegisterSearchField(moduleId, section, key, label, searchTerms)` | 为真实配置字段注册标题覆盖与搜索关键词（与 `Config.Bind` 顺序无关） | 首次注册 `true`；已存在并合并更新 `false` |
 | `UnregisterSearchField(moduleId, section, key)` | 清除字段自定义标题与关键词 | 存在并删除 `true` |
+
+模块编辑入口联排约定（1.3.26 起）：若入口 `id` 恰为“模块 ID + `.editor`”，且入口分类与该模块分类相同，分类页会把该入口从顶部移到对应模组行旁（宽窗口与总开关同行显示为独立按钮，窄窗口紧贴模组行正下方），模组详情页总开关附近也会显示同一入口按钮。点击仍复用 `CustomEntry` 的关闭后回调流程；普通未绑定入口、模块未安装/不可见时的入口回退和搜索命中保持不变。
 
 搜索范围对应关系：
 

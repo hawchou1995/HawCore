@@ -29,13 +29,12 @@ internal sealed partial class WeaponCardOverlay
         internal WeaponUiRect[] KeyLabelRects { get; init; } = Array.Empty<WeaponUiRect>();
         internal int GridColumns { get; init; }
     }
-    private sealed class IconState{internal Sprite? Sprite;internal double NextTry,NextRequest;internal nint GoodNative,BadNative,BadDraw,BadSprite;internal int BadStreak;}
+    private sealed class IconState{internal Sprite? Sprite;internal double NextTry,NextRequest;internal nint GoodNative,BadNative,BadDraw,BadSprite,BadTex;internal int BadStreak;}
     private enum IconSource{Native,Cache,File}
     private readonly record struct IconCandidate(IconSource Source,Sprite? Sprite,Texture2D? Texture,nint Pointer);
     private readonly Dictionary<uint,IconState> iconCache=new();private readonly List<IconCandidate> iconCandidates=new(3);private WeaponCardFileIcon fileIcon=new();private WeaponUiRect lastInfo;private bool lastLayoutHasIcon;private float lastIconAspect=2f;
     private WeaponStatCardData? keepData;private WeaponCardRating? keepRating;private WeaponUiRect keepBox,keepRow,keepInfo,keepScreen;private long keepEpoch;private bool keepValid;private double keepUntil;private const double KeepGraceSeconds=0.5d;
     private WeaponStatCardData? queryData;private double queryMeters=double.NaN,queryTextAt=double.NaN;private string queryText="";
-    private bool atlasApiFailed;private double atlasApiNextTry;private int atlasApiStreak;private nint atlasDrawFailPointer;
     private bool tabDiagArmed=true;private long tabFillTicks,tabLineTicks,tabLabelTicks,tabFirstLabelTicks;private int tabLabelCount;
     private const byte STitle=0,SNormal=1,SSmall=2,SBold=3,SCenter=4,SWrap=5,SDetail=6,SLabel=7,SLabelWrap=8,SWeight=9,SScore=10,SValue=11,SValueWrap=12,SUnit=13,SBig=14,SDen=15,SGrade=16,SSub=17;
     private readonly HashSet<string> iconDiagSeen=new();private const int IconDiagLimit=24;
@@ -55,8 +54,6 @@ internal sealed partial class WeaponCardOverlay
     [HideFromIl2Cpp]
     private void TraceFont(int labels)
     {try{logger?.LogInfo($"[WeaponCardDiag] stage=toolbar-font path={(borrowedFont is not null?"borrowed":ownFont is not null?"own":"fallback")} pending={(fontPending?1:0)} labels={labels}");}catch{}}
-    [HideFromIl2Cpp]
-    private static double AtlasApiBackoff(int streak)=>streak<2?2d:streak==2?5d:streak==3?10d:30d;
     [HideFromIl2Cpp]
     private void Fault(string stage,string source,string phase,Exception error)
     {try{if(iconDiagSeen.Count>=IconDiagLimit)return;if(!iconDiagSeen.Add($"fault:{stage}:{source}:{phase}:{error.GetType().Name}"))return;logger?.LogWarning($"[WeaponCardDiag] fault stage={stage} source={source} phase={phase} type={error.GetType().Name}");}catch{}}
@@ -153,11 +150,12 @@ internal sealed partial class WeaponCardOverlay
         if(!ReleaseStarTextures())ok=false;
         ownFont=borrowedFont=null;ownsFont=false;fontAttempted=fontPending=false;fontDeferFrame=-1;
         starAttempted=false;starNextTry=0;normal=small=bold=center=wrap=detail=title=label=labelWrap=weight=score=value=valueWrap=unit=big=den=grade=sub=null;toolbarStyles=cardStyles=null;
-        cardCache.Clear();iconCache.Clear();iconCandidates.Clear();atlasApiFailed=false;atlasApiNextTry=0;atlasApiStreak=0;atlasDrawFailPointer=0;tabDiagArmed=true;tabFillTicks=tabLineTicks=tabLabelTicks=tabFirstLabelTicks=0;tabLabelCount=0;lastInfo=default;lastLayoutHasIcon=false;lastIconAspect=2f;keepData=null;keepRating=null;keepBox=default;keepRow=default;keepInfo=default;keepValid=false;keepUntil=0;queryData=null;queryMeters=double.NaN;queryTextAt=double.NaN;queryText="";try{fileIcon.Clear();}catch{ok=false;}return ok;
+        cardCache.Clear();iconCache.Clear();iconCandidates.Clear();tabDiagArmed=true;tabFillTicks=tabLineTicks=tabLabelTicks=tabFirstLabelTicks=0;tabLabelCount=0;lastInfo=default;lastLayoutHasIcon=false;lastIconAspect=2f;keepData=null;keepRating=null;keepBox=default;keepRow=default;keepInfo=default;keepValid=false;keepUntil=0;queryData=null;queryMeters=double.NaN;queryTextAt=double.NaN;queryText="";try{fileIcon.Clear();}catch{ok=false;}return ok;
     }
     [HideFromIl2Cpp]
     private void Render(Frame frame)
     {
+        iconCandidates.Clear();
         if(active==null||state==null){ClearHoverKeep();return;}
         var depth=GUI.depth;var oldColor=GUI.color;var matrix=GUI.matrix;
         long t0=Stopwatch.GetTimestamp(),t=t0;
@@ -338,6 +336,13 @@ internal sealed partial class WeaponCardOverlay
         catch(Exception exception){error=exception;return false;}
     }
     [HideFromIl2Cpp]
+    private static nint IconTexturePointer(Sprite? sprite)
+    {
+        if(sprite is null)return 0;
+        try{return WeaponCardRenderGuard.PointerOf(sprite.texture);}
+        catch{return 0;}
+    }
+    [HideFromIl2Cpp]
     private bool TryFileIcon(uint checksum,double now,out IconCandidate candidate)
     {
         candidate=default;Texture2D? file=null;
@@ -368,7 +373,9 @@ internal sealed partial class WeaponCardOverlay
             if(HawReplayUI.GearIcons.TryGetDrawn(checksum,out var sprite)&&WeaponCardRenderGuard.Alive(sprite))
             {
                 nint p=WeaponCardRenderGuard.PointerOf(sprite);
-                if(p==state.BadSprite){if(++state.BadStreak>=5){state.BadSprite=0;state.BadStreak=0;}else state.NextTry=now+IconBackoff(state.BadStreak);return false;}
+                if(p==state.BadSprite){if(now<state.NextTry)return false;state.BadSprite=0;}
+                // Same failed native pointer still cooling: never re-offer that sprite/texture as a cache candidate.
+                else if(p==state.BadDraw&&now<state.NextTry&&IconTexturePointer(sprite)==state.BadTex)return false;
                 state.Sprite=sprite;state.BadSprite=0;
                 candidate=new IconCandidate(IconSource.Cache,sprite,null,p);return true;
             }
@@ -393,7 +400,8 @@ internal sealed partial class WeaponCardOverlay
             Exception? error=null;
             if(IconReadable(native,out error))
             {
-                if(state is not null){state.GoodNative=nativePtr;state.BadNative=0;state.BadDraw=0;state.BadStreak=0;state.NextTry=0;}
+                // Readability is not draw success: a readable sprite that keeps failing to draw must keep its backoff.
+                if(state is not null){state.GoodNative=nativePtr;state.BadNative=0;}
                 candidates.Add(new IconCandidate(IconSource.Native,native,null,nativePtr));nativeUsable=true;
             }
             else
@@ -404,7 +412,18 @@ internal sealed partial class WeaponCardOverlay
         }
         // Only consult the gear cache when native is unusable; a failed native draw probes it on demand.
         bool allowLookup=!nativeUsable&&!cooling;
-        if((allowLookup||state?.Sprite is not null)&&TryCacheIcon(checksum,now,allowLookup,out var cachedCandidate))candidates.Add(cachedCandidate);
+        if((allowLookup||state?.Sprite is not null)&&TryCacheIcon(checksum,now,allowLookup,out var cachedCandidate))
+        {
+            // A borrowed cache sprite whose texture is no longer readable is dropped instead of being
+            // offered as a draw candidate every frame; a later cache entry or the native job takes over.
+            Exception? cacheError=null;
+            if(cachedCandidate.Sprite is not null&&IconReadable(cachedCandidate.Sprite,out cacheError))candidates.Add(cachedCandidate);
+            else
+            {
+                if(cacheError is not null)Fault("icon-cache","cache","readable",cacheError);
+                if(state is not null){state.Sprite=null;state.BadSprite=cachedCandidate.Pointer;state.BadStreak++;state.NextTry=now+IconBackoff(state.BadStreak);}
+            }
+        }
         bool fileProbed=candidates.Count==0;
         if(fileProbed&&TryFileIcon(checksum,now,out var file))candidates.Add(file);
         if(candidates.Count==0&&!cooling&&range!=null&&(state is null||now>=state.NextRequest))
@@ -415,32 +434,35 @@ internal sealed partial class WeaponCardOverlay
         if(candidates.Count==0&&state is not null&&now>=state.NextTry)state.NextTry=now+.25d;
     }
     [HideFromIl2Cpp]
-    private bool DrawIconSprite(WeaponUiRect rect,Sprite sprite,double now,out string phase)
+    private bool DrawIconSprite(WeaponUiRect rect,Sprite sprite,out string phase)
     {
         phase="readable";
         if(!rect.Valid||!WeaponCardRenderGuard.Alive(sprite))return false;
         var texture=sprite.texture;
         if(!WeaponCardRenderGuard.Alive(texture))return false;
         phase="size";
-        if(texture!.width<=0||texture.height<=0)return false;
+        int tw=texture!.width,th=texture.height;
+        if(tw<=0||th<=0)return false;
         phase="uv";
         var source=sprite.textureRect;
-        if(source.width<=0||source.height<=0)return false;
+        // Graphics.DrawTexture samples normalized UV with a bottom-left origin; reject a textureRect that
+        // is not a finite, positive, in-bounds pixel rect instead of passing pixels as UV.
+        if(!float.IsFinite(source.x)||!float.IsFinite(source.y)||!float.IsFinite(source.width)||!float.IsFinite(source.height)
+            ||source.width<=0||source.height<=0||source.x<0||source.y<0||source.x+source.width>tw+.01f||source.y+source.height>th+.01f)return false;
         float aspect=source.width/source.height,w=rect.W,h=rect.H;
         if(aspect>w/h)h=w/aspect;else w=h*aspect;
         var fit=new WeaponUiRect(rect.X+(rect.W-w)*.5f,rect.Y+(rect.H-h)*.5f,w,h);
-        bool atlas=source.x>.5f||source.y>.5f||source.width<texture.width-.5f||source.height<texture.height-.5f;
+        bool atlas=source.x>.5f||source.y>.5f||source.width<tw-.5f||source.height<th-.5f;
         phase=atlas?"draw-atlas":"draw-whole";
         var old=GUI.color;
         try
         {
             GUI.color=Color.white;
             if(!atlas){GUI.DrawTexture(RectOf(fit),texture);return true;}
-            if(atlasDrawFailPointer!=0&&WeaponCardRenderGuard.PointerOf(texture)==atlasDrawFailPointer)return false;
-            var coords=new Rect(source.x/texture.width,source.y/texture.height,source.width/texture.width,source.height/texture.height);
-            try{GUI.DrawTextureWithTexCoords(RectOf(fit),texture,coords,true);}
-            catch{atlasApiFailed=true;atlasApiStreak++;atlasApiNextTry=now+AtlasApiBackoff(atlasApiStreak);atlasDrawFailPointer=WeaponCardRenderGuard.PointerOf(texture);throw;}
-            atlasApiFailed=false;atlasApiStreak=0;atlasDrawFailPointer=0;
+            // Pixel textureRect converted to normalized UV (bottom-left origin); Unity 2019.4 documents
+            // the neutral Graphics.DrawTexture tint as (.5,.5,.5,.5).
+            var uv=new Rect(source.x/tw,source.y/th,source.width/tw,source.height/th);
+            Graphics.DrawTexture(RectOf(fit),texture,uv,0,0,0,0,new Color(.5f,.5f,.5f,.5f));
             return true;
         }
         finally{GUI.color=old;}
@@ -464,18 +486,33 @@ internal sealed partial class WeaponCardOverlay
         var pointer=candidate.Pointer;
         if(pointer==0)return;
         bool borrowed=candidate.Source==IconSource.Cache||(failed.Sprite is not null&&WeaponCardRenderGuard.PointerOf(failed.Sprite)==pointer);
-        failed.Sprite=null;failed.GoodNative=0;failed.BadStreak++;
+        if(borrowed)failed.Sprite=null;
+        failed.GoodNative=0;failed.BadStreak++;
         failed.NextTry=now+IconBackoff(failed.BadStreak);
-        if(borrowed)failed.BadSprite=pointer;else failed.BadDraw=pointer;
+        if(borrowed)failed.BadSprite=pointer;else{failed.BadDraw=pointer;failed.BadTex=IconTexturePointer(candidate.Sprite);}
+    }
+    [HideFromIl2Cpp]
+    private void MarkIconDrawn(IconCandidate candidate,uint checksum)
+    {
+        if(candidate.Source==IconSource.File||candidate.Pointer==0||!iconCache.TryGetValue(checksum,out var state))return;
+        if(candidate.Source==IconSource.Native)
+        {
+            state.GoodNative=candidate.Pointer;state.BadNative=0;state.BadDraw=0;state.BadSprite=0;state.BadTex=0;state.BadStreak=0;state.NextTry=0;
+            return;
+        }
+        // A fallback pointer that draws must not erase another failing pointer's record or its backoff.
+        if(candidate.Pointer==state.BadSprite)state.BadSprite=0;
+        if(candidate.Pointer==state.BadDraw&&IconTexturePointer(candidate.Sprite)==state.BadTex){state.BadDraw=0;state.BadTex=0;}
+        if(state.BadDraw==0&&state.BadNative==0){state.BadSprite=0;state.BadTex=0;state.BadStreak=0;state.NextTry=0;}
     }
     [HideFromIl2Cpp]
     private bool DrawOneIcon(WeaponUiRect rect,uint checksum,IconCandidate candidate,double now)
     {
         string source=IconSourceNames[(int)candidate.Source];
         string phase="draw";bool drawn=false;
-        try{drawn=candidate.Sprite is not null?DrawIconSprite(rect,candidate.Sprite,now,out phase):DrawTextureFit(rect,candidate.Texture!);}
+        try{drawn=candidate.Sprite is not null?DrawIconSprite(rect,candidate.Sprite,out phase):DrawTextureFit(rect,candidate.Texture!);}
         catch(Exception error){Fault("card-icon",source,phase,error);}
-        if(drawn){IconDrawn(source);return true;}
+        if(drawn){IconDrawn(source);MarkIconDrawn(candidate,checksum);return true;}
         if(candidate.Source==IconSource.File){if(candidate.Texture is not null)fileIcon.InvalidateTexture(now);}
         else MarkIconFailed(candidate,checksum,now);
         return false;
@@ -483,7 +520,6 @@ internal sealed partial class WeaponCardOverlay
     [HideFromIl2Cpp]
     private void DrawCardIcon(WeaponUiRect rect,uint checksum,bool fileProbed,List<IconCandidate> candidates,double now)
     {
-        atlasDrawFailPointer=0;
         foreach(var candidate in candidates){if(DrawOneIcon(rect,checksum,candidate,now))return;}
         if(TryCacheIcon(checksum,now,true,out var cached)&&DrawOneIcon(rect,checksum,cached,now))return;
         if(!fileProbed&&TryFileIcon(checksum,now,out var file))DrawOneIcon(rect,checksum,file,now);
@@ -532,19 +568,10 @@ internal sealed partial class WeaponCardOverlay
         if(checksum==0)checksum=entry.Checksum;
         double now=Time.realtimeSinceStartup;
         var candidates=iconCandidates;candidates.Clear();
-        bool fileProbed=false;
-        if(atlasApiFailed&&now<atlasApiNextTry)
-        {
-            fileProbed=true;
-            try{if(TryFileIcon(checksum,now,out var atlasPng))candidates.Add(atlasPng);}
-            catch(Exception error){Fault("card-file-icon","file","read",error);}
-        }
-        if(candidates.Count==0)
-        {
-            try{CollectIconCandidates(entry,checksum,range,now,candidates);}
-            catch(Exception error){Fault("card-icon-resolve","native","resolve",error);candidates.Clear();}
-            if(!fileProbed)fileProbed=candidates.Count==0;
-        }
+        bool fileProbed;
+        try{CollectIconCandidates(entry,checksum,range,now,candidates);}
+        catch(Exception error){Fault("card-icon-resolve","native","resolve",error);candidates.Clear();}
+        fileProbed=candidates.Count==0;
         bool hasIcon=candidates.Count>0;
         float iconAspect=hasIcon?IconAspect(candidates[0]):2f;
         if(lastInfo!=info||lastLayoutHasIcon!=hasIcon||Math.Abs(lastIconAspect-iconAspect)>.01f){lastInfo=info;lastLayoutHasIcon=hasIcon;lastIconAspect=iconAspect;cardCache.Clear();}
@@ -595,7 +622,10 @@ internal sealed partial class WeaponCardOverlay
             if(rr.Valid){try{Label(rr,queryText,detail!,CardInk2);}catch(Exception error){Fault("card-text","text","readout",error);DropStyles();}}
         }
         if(l.IconRect.Valid&&candidates.Count>0)
+        {
             DrawCardIcon(new(box.X+l.IconRect.X,box.Y+l.IconRect.Y,l.IconRect.W,l.IconRect.H),checksum,fileProbed,candidates,now);
+            candidates.Clear();
+        }
         keepData=data;keepRating=rating;keepBox=box;keepInfo=info;keepScreen=frame.Screen;keepEpoch=frame.Epoch;keepValid=true;
     }
     // Axis score s (50–100) maps to radial fraction s/100: 50 sits at 0.5R, 100 at the outer boundary R, with no 50% inner ring.

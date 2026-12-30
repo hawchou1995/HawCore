@@ -1,8 +1,8 @@
 {
   "name": "HawCore",
-  "version_number": "1.3.25",
+  "version_number": "1.3.28",
   "website_url": "https://github.com/hawchou1995/HawCore",
-  "description": "GTFO 公共核心与内置模组合集：统一传输、握手与版本协商、跨档共享的全局配置与中文“模组设置”界面、模组对照、友伤与点击修复、荧光棒挂身、侦察兵触须配色、随机关卡、大厅码、丢弃放置、堆叠上限与弹药补给修复、武器数据卡。",
+  "description": "GTFO 公共核心与内置模组合集：统一传输、握手与版本协商、跨档共享的全局配置与中文“模组设置”界面、模组对照、友伤与点击修复、荧光棒挂身、侦察兵触须配色、随机关卡、大厅码、丢弃放置、堆叠上限与弹药补给修复、武器数据卡图标显示修正、模块编辑入口联排。",
   "dependencies": [
     "BepInEx-BepInExPack_GTFO-3.2.4",
     "GTFOModding-GTFO_API-0.6.1"

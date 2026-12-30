@@ -151,10 +151,39 @@ internal sealed class SettlementRows
         }
         if (!b.HasSupplyView) return;
         // A withdrawal or invalidated confirmation carried by either snapshot stays latched for display.
-        a.SupplyWithdrawnMask |= b.SupplyWithdrawnMask;
-        if (b.ViewAmmoUses > a.ViewAmmoUses) { a.ViewAmmoUses = b.ViewAmmoUses; a.SupplyWithdrawnMask |= (byte)(a.SupplyKnownMask & 1); a.SupplyKnownMask &= 6; }
-        if (b.ViewToolUses > a.ViewToolUses) { a.ViewToolUses = b.ViewToolUses; a.SupplyWithdrawnMask |= (byte)(a.SupplyKnownMask & 2); a.SupplyKnownMask &= 5; }
-        if (b.ViewMedicalUses > a.ViewMedicalUses) { a.ViewMedicalUses = b.ViewMedicalUses; a.SupplyWithdrawnMask |= (byte)(a.SupplyKnownMask & 4); a.SupplyKnownMask &= 3; }
+        byte known = (byte)(a.SupplyKnownMask & 7);
+        byte withdrawn = (byte)((a.SupplyWithdrawnMask | b.SupplyWithdrawnMask) & 7);
+        byte prevKnown = (byte)(b.SupplyKnownMask & 7);
+        byte cleanup = (byte)(a.SupplyCleanupWithdrawnMask & 7);
+        RetainSupplyKind(ref a.ViewAmmoUses, b.ViewAmmoUses, (prevKnown & 1) != 0, (cleanup & 1) != 0, ref known, ref withdrawn, 1);
+        RetainSupplyKind(ref a.ViewToolUses, b.ViewToolUses, (prevKnown & 2) != 0, (cleanup & 2) != 0, ref known, ref withdrawn, 2);
+        RetainSupplyKind(ref a.ViewMedicalUses, b.ViewMedicalUses, (prevKnown & 4) != 0, (cleanup & 4) != 0, ref known, ref withdrawn, 4);
+        a.SupplyKnownMask = known;
+        a.SupplyWithdrawnMask = withdrawn;
+    }
+
+    // One kind of the settlement merge. A cleanup-only loss (roster emptied, authority frame unreadable,
+    // owner departed) keeps the terminal proof and its count while the live row has no higher positive;
+    // an explicit newer withdrawal carries no cleanup bit and still clears the proof, and a live higher
+    // positive still wins over the retained high-water exactly as before.
+    private static void RetainSupplyKind(ref long live, long previous, bool previousKnown, bool cleanupOnly,
+        ref byte known, ref byte withdrawn, byte bit)
+    {
+        // A newer complete low value conflicts with the old high-water: cleanup must not turn that
+        // high-water into an exact proof. Cleanup only restores a missing bit (or the same value).
+        bool liveKnown = (known & bit) != 0;
+        if (cleanupOnly && previousKnown && live <= previous && (!liveKnown || live == previous))
+        {
+            live = previous;
+            known |= bit;
+            return;
+        }
+        if (previous > live)
+        {
+            live = previous;
+            withdrawn |= (byte)(known & bit);
+            known = (byte)(known & ~bit);
+        }
     }
 
     private static bool Keep(double old, bool oldObserved, bool oldEstimated, double value, bool observed, bool estimated)

@@ -31,6 +31,7 @@ internal static class SupplyTracker
         // 1.19.20: which channel this scope touched, so a capture gap can withdraw only the kind it belongs to
         // when that is certain (Class = Tool, Standard/Special = Ammo); neither flag means unknown (both withdrawn).
         internal bool Ammo;
+        internal long Delivery;
     }
 
     internal sealed class AmmoChange
@@ -80,9 +81,11 @@ internal static class SupplyTracker
     // independent no-medical negative evidence. All are pure managed ledgers reset with the run.
     private static readonly Dictionary<ulong, SNet_Player> RosterPlayers = new Dictionary<ulong, SNet_Player>();
     private static readonly LocalSupplyLedger LocalSupply = new LocalSupplyLedger();
+    private static readonly HostAmmoDeliveryLedger HostDeliveries = new HostAmmoDeliveryLedger();
     private static readonly LocalMedicalLedger LocalMedical = new LocalMedicalLedger();
     private static readonly HostMedicalNegative HostNegative = new HostMedicalNegative();
     private static bool _medicalHooksComplete;
+    private static bool _hostAmmoBindingChecked;
     // 1.19.20: the slotted roster's lookups, read on the main thread once per in-level frame. The buffer is cleared
     // before every read and handed to `NoteRoster` synchronously only (it copies the lookups into its own sets and
     // keeps no reference), so the frame path allocates nothing and a stale list can never pose as this frame's
@@ -397,7 +400,7 @@ internal static class SupplyTracker
     internal static AmmoScope BeginAmmo(PlayerAgent receiver, PlayerAgent giver)
     {
         Note("ammo-fire", "the ammo give hook fired for the first time: the receiver's pack is measured around the give.");
-        return BeginAmmo(receiver?.Owner, giver?.Owner);
+        return BeginAmmo(receiver?.Owner, giver?.Owner, 0L);
     }
 
     // 1.19.20: the existing `AmmoToolProof.NoteCaptureGap()` stays the legacy global proof; the same gap is also
@@ -406,6 +409,28 @@ internal static class SupplyTracker
     {
         try { LocalSupply.NoteGap(receiver, ammo, tool); }
         catch (Exception) { LocalSupply.NoteGlobalGap(); }
+    }
+
+    private static void NoteHostDeliveryGap(ulong receiver, bool ammo, bool tool)
+    {
+        try { HostDeliveries.NoteGap(receiver, ammo, tool); }
+        catch (Exception) { HostDeliveries.NoteGlobalGap(); }
+    }
+
+    private static void NoteHostStorage(long delivery)
+    {
+        try { HostDeliveries.NoteStorageUnavailable(delivery); }
+        catch (Exception) { HostDeliveries.NoteGlobalGap(); }
+    }
+
+    private static void NoteHostPickup(long delivery, int channel)
+    {
+        try
+        {
+            if (delivery != 0L) HostDeliveries.NotePickup(delivery, channel);
+            else HostDeliveries.NoteUnscopedPickup(channel);
+        }
+        catch (Exception) { HostDeliveries.NoteGlobalGap(); }
     }
 
     private static void NoteScopeGap(AmmoScope scope)
@@ -437,7 +462,7 @@ internal static class SupplyTracker
         catch (Exception) { return 0UL; }
     }
 
-    private static AmmoScope BeginAmmo(SNet_Player receiver, SNet_Player giver)
+    private static AmmoScope BeginAmmo(SNet_Player receiver, SNet_Player giver, long delivery)
     {
         try
         {
@@ -447,24 +472,47 @@ internal static class SupplyTracker
             {
                 AmmoToolProof.NoteCaptureGap();
                 NoteSupplyGap(receiver.Lookup, true, true);
+                if (delivery != 0L) NoteHostStorage(delivery);
+                else NoteHostDeliveryGap(receiver.Lookup, true, true);
                 Note("ammo-storage", "supply skipped: receiver ammo storage is unavailable.");
                 return null;
             }
-            var scope = new AmmoScope { Previous = _ammo, Giver = giver, Receiver = receiver.Lookup, ReceiverOwner = receiver, Storage = backpack.AmmoStorage.Pointer };
+            var scope = new AmmoScope { Previous = _ammo, Giver = giver, Receiver = receiver.Lookup, ReceiverOwner = receiver, Storage = backpack.AmmoStorage.Pointer, Delivery = delivery };
             scope.Root = _ammo != null && _ammo.Root.Giver?.Lookup == giver?.Lookup && _ammo.Root.Receiver == receiver.Lookup ? _ammo.Root : scope;
             _ammo = scope;
             return scope;
         }
-        catch (Exception error) { AmmoToolProof.NoteCaptureGap(); NoteSupplyGap(LookupOf(receiver), true, true); Note("ammo-begin", "supply capture skipped: " + error.Message); return null; }
+        catch (Exception error)
+        {
+            AmmoToolProof.NoteCaptureGap();
+            NoteSupplyGap(LookupOf(receiver), true, true);
+            if (delivery != 0L) NoteHostStorage(delivery);
+            else NoteHostDeliveryGap(LookupOf(receiver), true, true);
+            Note("ammo-begin", "supply capture skipped: " + error.Message);
+            return null;
+        }
     }
 
     internal static AmmoScope BeginAmmoPacket(pAmmoGive data)
     {
+        long delivery = 0L;
         try
         {
             Note("ammo-packet-fire", "the ammo give packet callback fired for the first time: the receiver is explicit in the packet and the giver is the pack user this machine remembered, never the machine that forwarded the packet.");
+            bool inLevel;
+            try { inLevel = GameStateManager.CurrentStateName == eGameStateName.InLevel; }
+            catch (Exception) { inLevel = false; }
             data.targetPlayer.GetPlayer(out SNet_Player receiver);
-            if (receiver == null) { AmmoToolProof.NoteCaptureGap(); NoteSupplyGap(0UL, true, true); return null; }
+            if (receiver == null)
+            {
+                if (inLevel) HostDeliveries.NoteUnattributedDelivery();
+                AmmoToolProof.NoteCaptureGap();
+                NoteSupplyGap(0UL, true, true);
+                return null;
+            }
+            if (inLevel)
+                delivery = HostDeliveries.BeginDelivery(receiver.Lookup, data.ammoStandardRel, data.ammoSpecialRel, data.ammoClassRel,
+                    receiver.IsLocal, receiver.IsBot, receiver.IsInSlot);
             // A nested native callback - the authority applying the action it just performed - already named
             // the giver; that is the strongest answer and is never overridden by a remembered one.
             SNet_Player scoped = _ammo != null && _ammo.Root.Receiver == receiver.Lookup ? _ammo.Root.Giver : null;
@@ -505,15 +553,23 @@ internal static class SupplyTracker
                     Note("ammo-giver-unknown", "an ammo pickup arrived that this machine never gave and cannot attribute: it is measured, its consumption is credited to the receiver, and no efficiency is fabricated for a giver that is not known here.");
                     break;
             }
-            AmmoScope scope = BeginAmmo(receiver, giver);
+            AmmoScope scope = BeginAmmo(receiver, giver, delivery);
+            if (scope == null && delivery != 0L) HostDeliveries.EndDelivery(delivery);
             // An unattributed pickup that this machine does not track at all (a remote seat echoed to
             // this receive callback) is not a local capture failure; only a measured scope loses its
             // all-zero proof here. A storage/begin failure was already noted by BeginAmmo.
             if (scope != null && source == SupplyGiverSource.None) AmmoToolProof.NoteCaptureGap();
-            if (scope != null && source == SupplyGiverSource.None) NoteSupplyGap(scope.Receiver, true, true);
             return scope;
         }
-        catch (Exception error) { AmmoToolProof.NoteCaptureGap(); NoteSupplyGap(0UL, true, true); Note("ammo-packet", "supply packet skipped: " + error.Message); return null; }
+        catch (Exception error)
+        {
+            HostDeliveries.NoteGlobalGap();
+            if (delivery != 0L) HostDeliveries.EndDelivery(delivery);
+            AmmoToolProof.NoteCaptureGap();
+            NoteSupplyGap(0UL, true, true);
+            Note("ammo-packet", "supply packet skipped: " + error.Message);
+            return null;
+        }
     }
 
     private static SNet_Player GiverFor(SupplyGiverSource source, SNet_Player scoped, SNet_Player relayed, ulong lookup)
@@ -529,6 +585,12 @@ internal static class SupplyTracker
 
     internal static AmmoChange CaptureAmmo(PlayerAmmoStorage storage, AmmoType type, float intended)
     {
+        int channel = type == AmmoType.Standard ? 0 : type == AmmoType.Special ? 1 : type == AmmoType.Class ? 2 : -1;
+        if (intended > 0 && double.IsFinite(intended))
+        {
+            bool matches = channel >= 0 && _ammo != null && storage != null && _ammo.Root != null && storage.Pointer == _ammo.Root.Storage;
+            NoteHostPickup(matches ? _ammo.Delivery : 0L, channel);
+        }
         if (_ammo == null || storage == null || storage.Pointer != _ammo.Root.Storage || !(intended > 0)) return null;
         if (type != AmmoType.Standard && type != AmmoType.Special && type != AmmoType.Class) return null;
         try
@@ -575,9 +637,26 @@ internal static class SupplyTracker
     {
         if (scope == null) return;
         if (ReferenceEquals(_ammo, scope)) _ammo = scope.Previous;
-        // The native call being measured threw. That is a real capture failure even on a nested
-        // scope (a throwing receive inside the send scope), so the all-zero proof is withdrawn
-        // before any record is written.
+        if (scope.Delivery != 0L)
+        {
+            try
+            {
+                if (error != null) NoteHostDeliveryGap(scope.Receiver, true, true);
+                else
+                {
+                    AmmoScope root = scope.Root;
+                    SupplyUse use = ReferenceEquals(root, scope) ? scope.Use : (root != null ? root.Use : null);
+                    if (use != null && use.Unmeasured != SupplyUseGap.None)
+                    {
+                        bool ammo = root.Ammo, tool = root.Tool;
+                        if (!ammo && !tool) { ammo = true; tool = true; }
+                        HostDeliveries.NoteGap(scope.Receiver, ammo, tool);
+                    }
+                }
+                HostDeliveries.EndDelivery(scope.Delivery);
+            }
+            catch (Exception) { HostDeliveries.NoteGlobalGap(); }
+        }
         if (error != null) NoteScopeGap(scope);
         if (error != null) { AmmoToolProof.NoteCaptureGap(); return; }
         if (!ReferenceEquals(scope.Root, scope)) return; // Nested packet and sender are one use.
@@ -965,6 +1044,7 @@ internal static class SupplyTracker
     {
         Anchor.Begin(isMaster, fromGenerating);
         LocalSupply.Begin(isMaster, fromGenerating);
+        HostDeliveries.Begin(isMaster, fromGenerating);
         LocalMedical.Begin(isMaster, fromGenerating);
         HostNegative.Begin(isMaster, fromGenerating);
         VerifyAmmoToolHooks();
@@ -975,10 +1055,12 @@ internal static class SupplyTracker
         Anchor.Clear();
         AmmoToolProof.Reset();
         LocalSupply.Reset();
+        HostDeliveries.Reset();
         LocalMedical.Reset();
         HostNegative.Reset();
         RosterPlayers.Clear();
         _medicalHooksComplete = false;
+        _hostAmmoBindingChecked = false;
         _coverageLoggedAny = _coverageLoggedCovered = _coverageFinalLogged = false;
         _coverageLoggedReason = string.Empty;
     }
@@ -997,6 +1079,7 @@ internal static class SupplyTracker
             RosterPlayers.Clear();
             if (anchorNeedsRead) Anchor.NoteRosterRead(0, false, false);
             LocalSupply.NoteRoster(false, false, null);
+            HostDeliveries.NoteRoster(false, false, null);
             HostNegative.NoteRoster(false, false, null);
             return;
         }
@@ -1025,6 +1108,7 @@ internal static class SupplyTracker
         }
         if (anchorNeedsRead) Anchor.NoteRosterRead(named, remote, unknown);
         LocalSupply.NoteRoster(true, unknown, RosterLookups);
+        HostDeliveries.NoteRoster(true, unknown, RosterLookups);
         HostNegative.NoteRoster(true, unknown, RosterLookups);
     }
 
@@ -1041,9 +1125,11 @@ internal static class SupplyTracker
             {
                 Anchor.NoteFrame(master);
                 LocalSupply.NoteFrame(master);
+                HostDeliveries.NoteFrame(master);
                 LocalMedical.NoteFrame(master);
                 HostNegative.NoteFrame(master);
                 ReadRosterEvidence();
+                if (master && Anchor.Anchored && !_hostAmmoBindingChecked) VerifyHostAmmoBinding();
             }
         }
         catch (Exception error)
@@ -1052,6 +1138,7 @@ internal static class SupplyTracker
             // recorded as a gap, so the answer is "no coverage" (which prints `?`) instead of an assumption.
             Anchor.NoteRosterGap();
             LocalSupply.NoteGlobalGap();
+            HostDeliveries.NoteGlobalGap();
             LocalMedical.NoteGap(0UL);
             HostNegative.NoteUnattributed();
             Note("pack-coverage-read", "the medical coverage facts could not be read on this frame: " + error.Message
@@ -1072,6 +1159,7 @@ internal static class SupplyTracker
         {
             Anchor.Freeze(facts);
             LocalSupply.Freeze();
+            HostDeliveries.Freeze();
             LocalMedical.Freeze();
             HostNegative.Freeze();
         }
@@ -1130,6 +1218,7 @@ internal static class SupplyTracker
         {
             AmmoToolProof.NoteCaptureGap();
             LocalSupply.NoteGlobalGap();
+            HostDeliveries.NoteGlobalGap();
             LocalMedical.NoteGap(0UL);
             HostNegative.NoteUnattributed();
             Note("pack-coverage-refresh", "the medical coverage refresh was skipped: " + error.Message + "; every row this machine did not credit itself keeps its `?`.");
@@ -1158,6 +1247,7 @@ internal static class SupplyTracker
         }
         catch (Exception) { slots = SupplyPatchSlot.None; }
         AmmoToolProof.Verify(slots);
+        HostDeliveries.NoteHooks(SupplyPatchEvidence.HostDeliveryComplete(slots));
         // 1.19.20: the host negative proof relies on the heal entry point (`SupplyMedicalHookProbe`) and on all
         // three application/give entry points: without them a locally applied pack could go unseen and the run
         // would call its medical zero proven. All four flags are read once here, at the run edge.
@@ -1191,6 +1281,73 @@ internal static class SupplyTracker
             if (info != null && info.DeclaringType == patch && info.Name == method) return true;
         }
         return false;
+    }
+
+    // 1.19.27: the host's own `pAmmoGive` action is the only native route that applies an ammo give to a remote
+    // receiver. Checked once, read-only, on the first in-level frame of an anchored host: the action's incoming
+    // callback must be `PlayerBackpackManager.ReceiveAmmoGive(Player.pAmmoGive)` on the manager instance itself -
+    // declaring type, method name and signature - never just a non-null delegate or a matching method name.
+    // The delegate is never invoked and nothing is written to the game; any unreadable or mismatched binding is
+    // recorded as unverified so a run with no supply events cannot claim a counted zero from silence.
+    private static void VerifyHostAmmoBinding()
+    {
+        _hostAmmoBindingChecked = true;
+        bool verified = false;
+        string reason = "unreadable";
+        try
+        {
+            PlayerBackpackManager manager = PlayerBackpackManager.Current;
+            if (manager == null) reason = "manager-null";
+            else
+            {
+                SNet_AuthorativeAction<pAmmoGive> packet = manager.m_giveAmmoPacket;
+                if (packet == null) reason = "packet-null";
+                else
+                {
+                    Il2CppSystem.Action<pAmmoGive> incoming = packet.m_incomingAction;
+                    if (incoming == null) reason = "incoming-null";
+                    else if (incoming.Target == null || incoming.Target.Pointer != manager.Pointer) reason = "delegate-target";
+                    else
+                    {
+                        Il2CppSystem.Reflection.MethodInfo method = incoming.Method;
+                        if (IsReceiveAmmoGive(method, out reason)) { verified = true; reason = "bound"; }
+                    }
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            verified = false;
+            reason = "exception:" + error.GetType().Name;
+        }
+        HostDeliveries.NoteBinding(verified);
+        Note("host-ammo-binding", "host pAmmoGive incoming binding " + (verified ? "verified" : "unverified")
+            + " (" + reason + "); checked once at the run's first in-level anchored host frame.");
+    }
+
+    // The delegate must name the manager's own public instance method `ReceiveAmmoGive(pAmmoGive) -> void`,
+    // matched against the compiled types (declaring type, parameter type, return type), not strings alone.
+    private static bool IsReceiveAmmoGive(Il2CppSystem.Reflection.MethodInfo method, out string reason)
+    {
+        reason = "method-null";
+        if (method == null) return false;
+        Il2CppSystem.Type declaring = method.DeclaringType;
+        if (declaring == null || !string.Equals(declaring.FullName, typeof(PlayerBackpackManager).FullName, StringComparison.Ordinal))
+        { reason = "declaring-type"; return false; }
+        if (!string.Equals(method.Name, nameof(PlayerBackpackManager.ReceiveAmmoGive), StringComparison.Ordinal))
+        { reason = "method-name"; return false; }
+        if (method.IsStatic || !method.IsPublic) { reason = "method-access"; return false; }
+        Il2CppSystem.Type returnType = method.ReturnType;
+        if (returnType == null || !string.Equals(returnType.FullName, typeof(void).FullName, StringComparison.Ordinal))
+        { reason = "return-type"; return false; }
+        Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Reflection.ParameterInfo> parameters = method.GetParameters();
+        if (parameters == null || parameters.Length != 1) { reason = "parameter-count"; return false; }
+        Il2CppSystem.Reflection.ParameterInfo parameter = parameters[0];
+        Il2CppSystem.Type parameterType = parameter != null ? parameter.ParameterType : null;
+        if (parameterType == null || !string.Equals(parameterType.FullName, typeof(pAmmoGive).FullName, StringComparison.Ordinal))
+        { reason = "parameter-type"; return false; }
+        reason = "bound";
+        return true;
     }
 
     // 1.19.74 fix: the diagnostic is keyed on the *answer*, and the message is only built when the answer changed.
@@ -1310,6 +1467,7 @@ internal static class SupplyTracker
             bool isLocal = known && owner.IsLocal;
             bool isBot = known && owner.IsBot;
             byte mask = LocalSupply.Mask(receiver, isLocal, isBot, inSlot, master, AmmoToolProof.HooksComplete);
+            mask |= HostDeliveries.Mask(receiver, isLocal, isBot, inSlot, master);
             if (known && inSlot && LocalMedical.Complete(receiver, _medicalHooksComplete, master))
                 mask |= LocalSupplyBits.Medical;
             return mask;
@@ -1317,6 +1475,7 @@ internal static class SupplyTracker
         catch (Exception)
         {
             LocalSupply.NoteGlobalGap();
+            HostDeliveries.NoteGlobalGap();
             LocalMedical.NoteGap(0UL);
             HostNegative.NoteUnattributed();
             return 0;

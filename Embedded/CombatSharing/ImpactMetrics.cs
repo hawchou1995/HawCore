@@ -183,13 +183,20 @@ public sealed class ImpactCounters
     // Display-only and local: a known bit that was true and was explicitly withdrawn (or invalidated by a
     // host/roster change or a retained stale high-water) never turns into a derived zero. Never on the wire.
     public byte SupplyWithdrawnMask;
+    // Subset of the missing known bits whose loss came from roster/authority cleanup rather than a newer
+    // packet. SettlementRows may keep the terminal proof for these bits only; explicit withdrawals and
+    // higher positive counts are never marked here. Display-only, never on the wire.
+    public byte SupplyCleanupWithdrawnMask;
     public void SetSupplyView(byte known, long ammo, long tool, long medical)
-        => SetSupplyView(known, ammo, tool, medical, 0);
+        => SetSupplyView(known, ammo, tool, medical, 0, 0);
     public void SetSupplyView(byte known, long ammo, long tool, long medical, byte withdrawn)
+        => SetSupplyView(known, ammo, tool, medical, withdrawn, 0);
+    public void SetSupplyView(byte known, long ammo, long tool, long medical, byte withdrawn, byte cleanupWithdrawn)
     {
         HasSupplyView = true;
         SupplyKnownMask = (byte)(known & 7);
         SupplyWithdrawnMask = (byte)(withdrawn & 7);
+        SupplyCleanupWithdrawnMask = (byte)(cleanupWithdrawn & 7);
         ViewAmmoUses = ammo > 0 ? ammo : 0;
         ViewToolUses = tool > 0 ? tool : 0;
         ViewMedicalUses = medical > 0 ? medical : 0;
@@ -199,6 +206,7 @@ public sealed class ImpactCounters
         HasSupplyView = false;
         SupplyKnownMask = 0;
         SupplyWithdrawnMask = 0;
+        SupplyCleanupWithdrawnMask = 0;
         ViewAmmoUses = ViewToolUses = ViewMedicalUses = 0;
     }
     // Display-only projection of the medical zero: when the actual mask already confirms ammo and tool,
@@ -494,6 +502,7 @@ public sealed class ImpactCounters
         HasSupplyView = other.HasSupplyView;
         SupplyKnownMask = other.SupplyKnownMask;
         SupplyWithdrawnMask = other.SupplyWithdrawnMask;
+        SupplyCleanupWithdrawnMask = other.SupplyCleanupWithdrawnMask;
         ViewAmmoUses = other.ViewAmmoUses; ViewToolUses = other.ViewToolUses; ViewMedicalUses = other.ViewMedicalUses;
         ScoutDamage = other.ScoutDamage; ScoutDamageObserved = other.ScoutDamageObserved; ScoutDamageEstimated = other.ScoutDamageEstimated;
     }

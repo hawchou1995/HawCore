@@ -1118,6 +1118,27 @@ internal static class SettingsUiCatalog
     internal static List<SettingsUiCustomEntry> BuildCategoryEntries(string categoryKey)
         => SettingsUiCustomRegistry.EntriesForCategory(categoryKey);
 
+    internal const string EditorEntrySuffix = ".editor";
+
+    /// <summary>按既有注册约定识别模块编辑入口：入口 Id = 模块 Id + ".editor" 且同分类。</summary>
+    internal static bool IsModuleEditorEntry(SettingsUiCustomEntry? entry, SettingsUiModuleView? module)
+        => entry != null && module != null &&
+           string.Equals(entry.CategoryKey, module.CategoryKey, StringComparison.Ordinal) &&
+           string.Equals(entry.Id, module.Id + EditorEntrySuffix, StringComparison.Ordinal);
+
+    internal static SettingsUiCustomEntry? FindModuleEditorEntry(SettingsUiModuleView? module, IReadOnlyList<SettingsUiCustomEntry>? entries)
+    {
+        if (module == null || entries == null) return null;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (IsModuleEditorEntry(entries[i], module)) return entries[i];
+        }
+        return null;
+    }
+
+    internal static SettingsUiCustomEntry? FindModuleEditorEntry(SettingsUiModuleView? module)
+        => module == null ? null : FindModuleEditorEntry(module, BuildCategoryEntries(module.CategoryKey));
+
     /// <summary>构建入口行 UI 项模型（纯数据，不触碰 Unity API，供分类页与搜索结果页复用）。</summary>
     internal static SettingsUiItem CreateEntryItem(SettingsUiCustomEntry entry, float width, float y)
     {

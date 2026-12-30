@@ -56,7 +56,9 @@ internal sealed class SettingsUiItem
     internal SettingsUiTone Tone = SettingsUiTone.Neutral;
     internal bool Highlight;
     internal bool Primary;
+    internal bool Button;
     internal bool Disabled;
+    internal float RightReserve;
 }
 
 /// <summary>
@@ -900,7 +902,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         items.Add(new SettingsUiItem
         {
             Kind = kind,
-            Rect = new Rect(x, y, width, height),
+            Rect = new SettingsUiRect(x, y, width, height),
             Text = text,
             SubText = subText,
         });
@@ -928,7 +930,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
             var item = new SettingsUiItem
             {
                 Kind = SettingsUiItemKind.Category,
-                Rect = new Rect(0f, y, width, 58f),
+                Rect = new SettingsUiRect(0f, y, width, 58f),
                 Text = category.Label,
                 SubText = category.Summary,
                 Key = category.Key,
@@ -951,9 +953,16 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
 
         bool any = false;
         var customEntries = SettingsUiCatalog.BuildCategoryEntries(nav.CategoryKey);
+        var boundEntries = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var view in modules)
+        {
+            if (!string.Equals(view.CategoryKey, nav.CategoryKey, StringComparison.Ordinal)) continue;
+            var editorEntry = SettingsUiCatalog.FindModuleEditorEntry(view, customEntries);
+            if (editorEntry != null) boundEntries.Add(editorEntry.Id);
+        }
         foreach (var customEntry in customEntries)
         {
-            if (customEntry == null) continue;
+            if (customEntry == null || boundEntries.Contains(customEntry.Id)) continue;
             any = true;
             AddCustomEntryRow(customEntry, width, ref y);
         }
@@ -961,27 +970,12 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         {
             if (!string.Equals(view.CategoryKey, nav.CategoryKey, StringComparison.Ordinal)) continue;
             any = true;
-            var row = new SettingsUiItem
-            {
-                Kind = SettingsUiItemKind.Module,
-                Rect = new Rect(0f, y, width, 66f),
-                Text = view.Name,
-                SubText = view.StatusText + "  ·  " + view.RuntimeHint,
-                Key = view.Id,
-                Tone = view.Tone,
-            };
-            items.Add(row);
-            var toggle = new SettingsUiItem
-            {
-                Kind = SettingsUiItemKind.ModuleToggle,
-                Rect = new Rect(width - 92f, y + 17f, 80f, 32f),
-                Text = view.Enabled ? SettingsUiStrings.ActionToggleOff : SettingsUiStrings.ActionToggleOn,
-                Key = view.Id,
-                Tone = view.Tone,
-                Highlight = view.Enabled,
-            };
-            items.Add(toggle);
-            y += 74f;
+            var editorEntry = SettingsUiCatalog.FindModuleEditorEntry(view, customEntries);
+            var row = SettingsUiModuleRowLayout.Create(view, editorEntry, width, y);
+            items.Add(row.Module);
+            items.Add(row.Toggle);
+            if (row.Editor != null) items.Add(row.Editor);
+            y = row.NextY;
         }
 
         if (!any)
@@ -1009,9 +1003,10 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
 
         AddItem(SettingsUiItemKind.Heading, 0f, ref y, width, 34f, view.Name);
         y += 4f;
-        var moduleHeader = SettingsUiModuleHeader.Create(view, width, y);
+        var moduleHeader = SettingsUiModuleHeader.Create(view, width, y, SettingsUiCatalog.FindModuleEditorEntry(view));
         items.Add(moduleHeader.Status);
         items.Add(moduleHeader.Toggle);
+        if (moduleHeader.Editor != null) items.Add(moduleHeader.Editor);
         y = moduleHeader.NextY;
 
         if (view.Description.Length > 0)
@@ -1554,13 +1549,14 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
             {
                 Fill(rect, hover ? surfaceHover : surface);
                 Border(rect, item.Tone == SettingsUiTone.Pending ? ToColor(SettingsUiTheme.Warning) : hover ? accent : border);
-                Text(new Rect(rect.x + 14f, rect.y + 4f, rect.width - 120f, 29f), item.Text, styleBold, ink);
+                float textWidth = Math.Max(0f, rect.width - (item.RightReserve > 0f ? item.RightReserve : 120f));
+                Text(new Rect(rect.x + 14f, rect.y + 4f, textWidth, 29f), item.Text, styleBold, ink);
                 Color statusColor = item.Tone == SettingsUiTone.On
                     ? ToColor(SettingsUiTheme.Success)
                     : item.Tone == SettingsUiTone.Pending
                         ? ToColor(SettingsUiTheme.Warning)
                         : muted;
-                Text(new Rect(rect.x + 14f, rect.y + 33f, rect.width - 120f, 27f), item.SubText, styleSmall, statusColor);
+                Text(new Rect(rect.x + 14f, rect.y + 33f, textWidth, 27f), item.SubText, styleSmall, statusColor);
                 break;
             }
             case SettingsUiItemKind.ModuleToggle:
@@ -1578,6 +1574,13 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                 break;
             case SettingsUiItemKind.CustomEntry:
             {
+                if (item.Button)
+                {
+                    Fill(rect, hover ? selected : surfaceHover);
+                    Border(rect, hover ? accent : border);
+                    Text(rect, item.Text, styleCenter, hover ? accent : ink);
+                    break;
+                }
                 Fill(rect, hover ? surfaceHover : surface);
                 Border(rect, hover ? accent : border);
                 Text(new Rect(rect.x + 14f, rect.y + 4f, Math.Max(0f, rect.width - 150f), 29f), item.Text, styleBold, ink);

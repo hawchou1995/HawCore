@@ -225,6 +225,20 @@ internal sealed partial class SquadExchange
     // Peers whose v8 hello was accepted at the generation recorded here. A kind7 packet may neither
     // establish a hello nor adopt a counter; a peer restarted at a new generation has to greet again.
     private readonly ulong[] _supplyHelloLookup = new ulong[8];
+
+    // 1.19.101 handoff: the cleanup marker lives in the real SupplyEvidenceLedger chains (one source of
+    // truth), so this side keeps only the bounded per-seat diagnostic latch and change snapshots.
+    private const int MaxSupplyTrackedOwners = 16;
+    private const int MaxSupplyDiagSeats = 8;
+    private readonly ulong[] _supplyDiagOwner = new ulong[MaxSupplyDiagSeats];
+    private readonly uint[] _supplyDiagRun = new uint[MaxSupplyDiagSeats];
+    private readonly byte[] _supplyDiagStage = new byte[MaxSupplyDiagSeats];
+    private readonly ulong[] _supplyOwnerScratch = new ulong[MaxSupplyTrackedOwners];
+    private readonly byte[] _supplyKnownScratch = new byte[MaxSupplyTrackedOwners];
+    private readonly byte[] _supplyWithdrawnScratch = new byte[MaxSupplyTrackedOwners];
+    private readonly byte[] _supplyCleanupScratch = new byte[MaxSupplyTrackedOwners];
+    private bool _supplyHostChanged;
+    internal Action<string> SupplyDiagnostic;
     private readonly uint[] _supplyHelloGeneration = new uint[8];
 
     // The lookup a client's master carries when the roster could not name one: "a vanilla host", which never answers and is
@@ -636,7 +650,7 @@ internal sealed partial class SquadExchange
             Report("[DIAG] squad sync authority: this machine is " + (localIsMaster ? "the host" : "a client")
                 + ", and the host is peer=" + master + "; every row the previous authority described has been dropped.");
         }
-        if (supplyReset) TaintSupplyState();
+        if (supplyReset) TaintSupplyState(localIsMaster != _localIsMaster ? "role-switch" : "host-change");
         _localIsMaster = localIsMaster;
         Prune();
         if (_resumeRebind)
@@ -687,9 +701,7 @@ internal sealed partial class SquadExchange
             Penetrations.Forget(lookup);
             // 1.19.100: a departed or replaced seat carries no supply evidence chain: nothing it said and nothing
             // said about it can come back for a later occupant of the same lookup.
-            _supplyEvidence.Forget(lookup);
-            ForgetSupplyOutboundOwner(lookup);
-            ForgetSupplyHello(lookup);
+            ForgetSupplyPeer(lookup);
             removedCachedRow |= hadCachedRow;
             Report("[DIAG] squad roster departed: lookup=" + lookup + "; cachedRowRemoved="
                 + hadCachedRow.ToString().ToLowerInvariant() + "; handshake state removed.");
@@ -1381,7 +1393,7 @@ internal sealed partial class SquadExchange
             Penetrations.Clear();
             // 1.19.100: a restarted host begins a new run of its own; every chain it fed, its summaries and
             // the whole-run roster proof go with it, and no old zero may be re-confirmed by its new run.
-            TaintSupplyState();
+            TaintSupplyState("host-restart");
         }
         else
         {
@@ -1391,7 +1403,7 @@ internal sealed partial class SquadExchange
             // is then taken in the new run instead of being refused as older than the one left behind.
             Penetrations.Forget(sender);
             // 1.19.100: the restarted peer's supply chains and the evidence about its seat described its old run.
-            ForgetSupplyPeer(sender);
+            ForgetSupplyPeer(sender, false, "peer-restart");
             if (Cache.TryGetSquadTotal(out double remainingTotal, out bool remainingPartial))
             {
                 _squadTotal = remainingTotal;
@@ -2035,6 +2047,74 @@ internal sealed partial class SquadExchange
         _supplyConfigured = localMask != null || localMedical != null || hostNone != null;
     }
 
+    private int CaptureSupplyChanges()
+    {
+        int count = _supplyEvidence.CopyOwners(_supplyOwnerScratch);
+        for (int index = 0; index < count; index++)
+        {
+            ulong owner = _supplyOwnerScratch[index];
+            _supplyKnownScratch[index] = _supplyEvidence.KnownOf(owner);
+            _supplyWithdrawnScratch[index] = _supplyEvidence.WithdrawnOf(owner);
+            _supplyCleanupScratch[index] = _supplyEvidence.CleanupOf(owner);
+        }
+        return count;
+    }
+
+    private void ReportSupplyChanges(int count, string reason)
+    {
+        for (int index = 0; index < count; index++)
+        {
+            ulong owner = _supplyOwnerScratch[index];
+            byte known = _supplyEvidence.KnownOf(owner);
+            byte withdrawn = _supplyEvidence.WithdrawnOf(owner);
+            byte cleanup = _supplyEvidence.CleanupOf(owner);
+            if (known == _supplyKnownScratch[index] && withdrawn == _supplyWithdrawnScratch[index]
+                && cleanup == _supplyCleanupScratch[index]) continue;
+            ReportSupplyChange(reason, owner, known, withdrawn, cleanup);
+        }
+    }
+
+    // Bounded per changed seat and run: the first change plus the first critical reason. The line carries
+    // no lookup or name, only the run, seat ordinal, reason and masks; it goes to its own sink, not to
+    // the 256-line reported-sync channel.
+    private void ReportSupplyChange(string reason, ulong owner, byte known, byte withdrawn, byte cleanup)
+    {
+        Action<string> sink = SupplyDiagnostic;
+        if (sink == null || reason == null || owner == 0UL) return;
+        int slot = -1, free = -1;
+        for (int index = 0; index < MaxSupplyDiagSeats; index++)
+        {
+            if (_supplyDiagOwner[index] == owner) { slot = index; break; }
+            if (free < 0 && _supplyDiagOwner[index] == 0UL) free = index;
+        }
+        if (slot < 0)
+        {
+            slot = free >= 0 ? free : 0;
+            _supplyDiagOwner[slot] = owner;
+            _supplyDiagRun[slot] = 0U;
+            _supplyDiagStage[slot] = 0;
+        }
+        if (_supplyDiagRun[slot] != _generation)
+        {
+            _supplyDiagRun[slot] = _generation;
+            _supplyDiagStage[slot] = 0;
+        }
+        bool critical = reason == "explicit-withdraw" || reason == "host-change"
+            || reason == "role-switch" || reason == "host-restart";
+        byte bit = (byte)(critical ? 2 : 1);
+        if ((_supplyDiagStage[slot] & bit) != 0) return;
+        _supplyDiagStage[slot] |= bit;
+        int seat = 0;
+        if (TryPeer(owner, out SquadPeer peer)) seat = peer.Slot + 1;
+        try
+        {
+            sink("[DIAG] squad sync supply change: run=" + _generation + "; seat=" + seat + "; reason=" + reason
+                + "; known=" + known + "; withdrawn=" + withdrawn + "; cleanup=" + cleanup
+                + "; hostChanged=" + (_supplyHostChanged ? "true" : "false") + ";");
+        }
+        catch (Exception) { }
+    }
+
     private void ResetSupplyLifecycle()
     {
         _supplyEvidence.Clear();
@@ -2047,13 +2127,19 @@ internal sealed partial class SquadExchange
         _supplyMembers = null;
         _supplyMemberCount = 0;
         _supplyLocalPresent = false;
+        Array.Clear(_supplyDiagOwner, 0, _supplyDiagOwner.Length);
+        Array.Clear(_supplyDiagRun, 0, _supplyDiagRun.Length);
+        Array.Clear(_supplyDiagStage, 0, _supplyDiagStage.Length);
+        _supplyHostChanged = false;
     }
 
     // A change of host, role, restart or roster invalidates every chain and every whole-run claim: old zeros
     // cannot survive it, and the local view will be explicitly rewritten with known=0 and the known positives.
-    private void TaintSupplyState()
+    private void TaintSupplyState(string reason)
     {
-        _supplyEvidence.WithdrawAndClear();
+        int changes = CaptureSupplyChanges();
+        _supplyHostChanged = true;
+        _supplyEvidence.WithdrawAndClear(false);
         _supplyOutCount = 0;
         ClearSupplyHello();
         _supplyTainted = true;
@@ -2062,16 +2148,20 @@ internal sealed partial class SquadExchange
         _supplyMembers = null;
         _supplyMemberCount = 0;
         _supplyLocalPresent = false;
+        if (changes > 0) ReportSupplyChanges(changes, reason);
+        else if (_local != 0UL) ReportSupplyChange(reason, _local, 0, 0, 0);
     }
 
-    private void ForgetSupplyPeer(ulong lookup)
+    private void ForgetSupplyPeer(ulong lookup, bool cleanup = true, string reason = "cleanup-departure")
     {
         if (lookup == 0UL) return;
-        _supplyEvidence.Forget(lookup);
+        int changes = CaptureSupplyChanges();
+        _supplyEvidence.Forget(lookup, cleanup);
         ForgetSupplyOutboundOwner(lookup);
         ForgetSupplyHello(lookup);
         _supplyTainted = true;
         _supplyComplete = false;
+        ReportSupplyChanges(changes, reason);
     }
 
     private void ForgetSupplyOutboundOwner(ulong owner)
@@ -2159,7 +2249,9 @@ internal sealed partial class SquadExchange
         {
             if (_supplyRosterKnown)
             {
-                _supplyEvidence.WithdrawAndClear();
+                int changes = CaptureSupplyChanges();
+                _supplyEvidence.WithdrawAndClear(true);
+                ReportSupplyChanges(changes, "cleanup-roster");
                 _supplyOutCount = 0;
                 _supplyTainted = true;
                 _supplyRosterKnown = false;
@@ -2186,9 +2278,11 @@ internal sealed partial class SquadExchange
         {
             if (_supplyRosterKnown)
             {
+                int changes = CaptureSupplyChanges();
                 _supplyTainted = true;
-                _supplyEvidence.WithdrawAndClear();
+                _supplyEvidence.WithdrawAndClear(true);
                 _supplyOutCount = 0;
+                ReportSupplyChanges(changes, "cleanup-roster-change");
             }
             ulong[] members = new ulong[humanCount];
             for (int index = 0; index < humanCount; index++) members[index] = _supplyMemberScratch[index];
@@ -2200,7 +2294,7 @@ internal sealed partial class SquadExchange
         if (_supplyLocalPresent && !localListed)
         {
             // This machine's own seat/role left the roster: withdraw everything and stay tainted this run.
-            TaintSupplyState();
+            TaintSupplyState("seat-left");
             return;
         }
         _supplyLocalPresent = localListed;
@@ -2252,8 +2346,24 @@ internal sealed partial class SquadExchange
             Owner = evidence.Owner, Revision = evidence.Revision, Ammo = evidence.Ammo, Tool = evidence.Tool,
             Medical = evidence.Medical, Known = evidence.Known, Flags = evidence.Flags,
         };
+        byte knownBefore = _supplyEvidence.KnownOf(evidence.Owner);
+        byte withdrawnBefore = _supplyEvidence.WithdrawnOf(evidence.Owner);
+        byte cleanupBefore = _supplyEvidence.CleanupOf(evidence.Owner);
         if (!_supplyEvidence.Accept(sender, report))
             return Refuse("supply evidence", "a report this machine already holds at least as new, a regressed or a contradictory block", sender, generation);
+        byte knownAfter = _supplyEvidence.KnownOf(evidence.Owner);
+        byte withdrawnAfter = _supplyEvidence.WithdrawnOf(evidence.Owner);
+        byte cleanupAfter = _supplyEvidence.CleanupOf(evidence.Owner);
+        if (knownAfter != knownBefore || withdrawnAfter != withdrawnBefore || cleanupAfter != cleanupBefore)
+        {
+            string reason;
+            if ((knownBefore & ~knownAfter) != 0) reason = "explicit-withdraw";
+            else if (cleanupBefore != 0 && cleanupAfter == 0) reason = "cleanup-cleared";
+            else if ((knownAfter & ~knownBefore) != 0)
+                reason = (withdrawnBefore & knownAfter) != 0 ? "evidence-regrant" : "evidence-add";
+            else reason = "evidence-change";
+            ReportSupplyChange(reason, evidence.Owner, knownAfter, withdrawnAfter, cleanupAfter);
+        }
         _supplyViewLatched = true;
         if (evidence.Flags == SupplyEvidence.FlagSelf && evidence.Owner == sender)
             MarkLegacyEstablished(sender);
@@ -2490,7 +2600,8 @@ internal sealed partial class SquadExchange
         if (newEvidence) _supplyViewLatched = true;
         if (!_supplyViewLatched) return;
         var resolved = _supplyEvidence.Project(query);
-        row.Impact.SetSupplyView(resolved.Known, resolved.Ammo, resolved.Tool, resolved.Medical, resolved.Withdrawn);
+        row.Impact.SetSupplyView(resolved.Known, resolved.Ammo, resolved.Tool, resolved.Medical, resolved.Withdrawn,
+            (byte)(_supplyEvidence.CleanupOf(row.Lookup) & ~resolved.Known & 7));
     }
 }
 

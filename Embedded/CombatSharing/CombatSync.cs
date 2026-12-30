@@ -178,6 +178,13 @@ internal static class CombatSync
             // evidence. They only read the trackers; a machine without capture hooks answers "not proven" rather
             // than inventing a zero.
             Exchange.ConfigureSupplyEvidence(SupplyTracker.LocalSupplyMask, SupplyTracker.LocalMedicalContribution, SupplyTracker.HostCanConfirmNoMedical);
+            // 1.19.101: the terminal supply handoff line is written once per run straight to the log; it must not
+            // be dropped by the 256-line reported-sync cap or the exact-text set the per-packet lines share.
+            Exchange.SupplyDiagnostic = text =>
+            {
+                try { Plugin.Logger.LogInfo(text); }
+                catch (Exception error) { if (!_loggedSendError) { _loggedSendError = true; Plugin.Logger?.LogWarning("a squad diagnostic line could not be written: " + error.Message); } }
+            };
             Plugin.Logger.LogInfo("[DIAG] squad sync supply evidence: enabled; kind=7 rides the same transport beside the rows; the exchange verifies the sender, role and run before filing; one accepted/refused summary is written per reset and no per-packet line is written.");
             SquadNet.OnHello = OnHello;
             SquadNet.OnSnapshot = OnSnapshot;

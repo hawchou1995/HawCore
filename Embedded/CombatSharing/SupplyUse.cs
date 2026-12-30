@@ -183,8 +183,17 @@ public static class SupplyPatchEvidence
         | SupplyPatchSlot.ReceiverPrefix | SupplyPatchSlot.ReceiverFinalizer
         | SupplyPatchSlot.PickupPrefix | SupplyPatchSlot.PickupPostfix;
 
+    // The host's own ReceiveAmmoGive->PickupAmmo delivery path (the two native callbacks, prefix+finalizer for
+    // the packet and prefix+postfix for the pickup) is a separate contract from the old six-slot local proof.
+    public const SupplyPatchSlot HostDelivery =
+        SupplyPatchSlot.ReceiverPrefix | SupplyPatchSlot.ReceiverFinalizer
+        | SupplyPatchSlot.PickupPrefix | SupplyPatchSlot.PickupPostfix;
+
     public static bool Complete(SupplyPatchSlot installed, bool captureGap)
         => !captureGap && (installed & Required) == Required;
+
+    public static bool HostDeliveryComplete(SupplyPatchSlot installed)
+        => (installed & HostDelivery) == HostDelivery;
 }
 
 // Per-run proof for the all-zero supply split. It is verified once at the run's own edge (never
@@ -623,6 +632,252 @@ public sealed class HostMedicalNegative
         if (!master) return false;
         return _startRoster.Contains(receiver) && !_left.Contains(receiver) && !_treated.Contains(receiver);
     }
+
+    private static bool ContainsZero(IReadOnlyList<ulong> values)
+    {
+        for (int i = 0; i < values.Count; i++) if (values[i] == 0UL) return true;
+        return false;
+    }
+
+    private static bool Contains(IReadOnlyList<ulong> values, ulong lookup)
+    {
+        for (int i = 0; i < values.Count; i++) if (values[i] == lookup) return true;
+        return false;
+    }
+}
+
+// The host's own native delivery proof for a real remote human seat, independent of `LocalSupplyLedger` and
+// its strict default. `PlayerBackpackManager.ReceiveAmmoGive` is the only native caller of the three
+// `PlayerAmmoStorage.PickupAmmo` writes and applies them to the receiver's local or remote backpack; the host
+// executes that authoritative pAmmoGive delivery. The route is proven either by the game's own registration at
+// the run's start edge (`NoteBinding`: `m_giveAmmoPacket.m_incomingAction` bound to `ReceiveAmmoGive`) or by a real
+// remote receiver callback that closed with all its positive shares matched to native pickups (`RouteObserved`).
+// Never the mere absence of events or a corrupt/all-zero callback. Every observed delivery must close with its
+// positive shares matched, the run must stay anchored/whole with its exact hook slots verified, and a
+// receiver/kind gap withdraws only its bit. The old `LocalSupplyLedger.Mask` is untouched.
+public sealed class HostAmmoDeliveryLedger
+{
+    private const int ChannelStandard = 0, ChannelSpecial = 1, ChannelClass = 2;
+    private const int MaxOpenDeliveries = 32;
+
+    private struct Delivery
+    {
+        public long Id;
+        public ulong Receiver;
+        public byte Expected, Observed;
+        public bool Used, Remote, Failed;
+    }
+
+    private bool _active, _anchored, _masterAtStart, _roleChanged, _lastMaster, _frozen, _frozenMaster;
+    private bool _inLevelSeen, _startRosterKnown, _rosterGap, _globalGap, _hooksComplete, _routeObserved;
+    private bool _bindingChecked, _bindingVerified;
+    private readonly HashSet<ulong> _startRoster = new HashSet<ulong>();
+    private readonly HashSet<ulong> _left = new HashSet<ulong>();
+    private readonly Dictionary<ulong, byte> _gaps = new Dictionary<ulong, byte>();
+    private readonly Delivery[] _open = new Delivery[MaxOpenDeliveries];
+    private long _nextId;
+
+    public bool RouteObserved => _routeObserved;
+    public bool BindingChecked => _bindingChecked;
+    public bool BindingVerified => _bindingVerified;
+
+    public void Reset()
+    {
+        _active = _anchored = _masterAtStart = _roleChanged = _lastMaster = _frozen = _frozenMaster = false;
+        _inLevelSeen = _startRosterKnown = _rosterGap = _globalGap = _hooksComplete = _routeObserved = false;
+        _bindingChecked = _bindingVerified = false;
+        _startRoster.Clear(); _left.Clear(); _gaps.Clear();
+        Array.Clear(_open, 0, _open.Length);
+        _nextId = 0L;
+    }
+
+    public void Begin(bool isMaster, bool fromGenerating)
+    {
+        Reset();
+        _active = true;
+        _anchored = fromGenerating;
+        _masterAtStart = _lastMaster = isMaster;
+    }
+
+    public void NoteFrame(bool isMaster)
+    {
+        if (!_active || _frozen) return;
+        _lastMaster = isMaster;
+        if (isMaster != _masterAtStart) _roleChanged = true;
+    }
+
+    public void NoteHooks(bool complete)
+    {
+        if (!_active || _frozen) return;
+        _hooksComplete = complete;
+    }
+
+    // The game's own registration checked once at the run's start edge: the authoritative pAmmoGive action's
+    // incoming handler is `ReceiveAmmoGive` (and its validation callback is `AmmoGiveValidation`). An unreadable
+    // or wrong binding never proves the route, so a no-supply run cannot claim zero from silence.
+    public void NoteBinding(bool verified)
+    {
+        if (!_active || _frozen) return;
+        _bindingChecked = true;
+        _bindingVerified = verified && _anchored && _masterAtStart;
+    }
+
+    public void NoteRoster(bool readable, bool unknownSeat, IReadOnlyList<ulong> lookups)
+    {
+        if (!_active || _frozen) return;
+        bool usable = readable && !unknownSeat && lookups != null && lookups.Count > 0 && !ContainsZero(lookups);
+        if (!_inLevelSeen)
+        {
+            _inLevelSeen = true;
+            if (!usable) { _rosterGap = true; return; }
+            _startRosterKnown = true;
+            for (int i = 0; i < lookups.Count; i++) _startRoster.Add(lookups[i]);
+            return;
+        }
+        if (!usable) { _rosterGap = true; return; }
+        foreach (ulong start in _startRoster)
+            if (!Contains(lookups, start)) _left.Add(start);
+    }
+
+    public long BeginDelivery(ulong receiver, double standard, double special, double tool,
+        bool receiverLocal, bool receiverBot, bool receiverInSlot)
+    {
+        if (!_active || _frozen || !_masterAtStart || _roleChanged) return 0L;
+        if (receiver == 0UL) { _globalGap = true; return 0L; }
+        int slot = -1;
+        for (int i = 0; i < _open.Length; i++)
+            if (!_open[i].Used) { slot = i; break; }
+        if (slot < 0) { _globalGap = true; return 0L; }
+        bool remote = !receiverLocal && !receiverBot && receiverInSlot;
+        bool readable = SharesReadable(standard) && SharesReadable(special) && SharesReadable(tool);
+        byte expected = 0;
+        if (readable)
+        {
+            if (standard > 0) expected |= 1 << ChannelStandard;
+            if (special > 0) expected |= 1 << ChannelSpecial;
+            if (tool > 0) expected |= 1 << ChannelClass;
+        }
+        else NoteGap(receiver, true, true);
+        long id = ++_nextId;
+        _open[slot] = new Delivery { Id = id, Receiver = receiver, Expected = expected, Used = true, Remote = remote, Failed = !readable };
+        return id;
+    }
+
+    public bool NotePickup(long handle, int channel)
+    {
+        if (!_active || _frozen || handle == 0L || channel < ChannelStandard || channel > ChannelClass)
+        {
+            NoteUnscopedPickup(channel);
+            return false;
+        }
+        for (int i = 0; i < _open.Length; i++)
+        {
+            if (!_open[i].Used || _open[i].Id != handle) continue;
+            int bit = 1 << channel;
+            if ((_open[i].Expected & bit) == 0)
+            {
+                _open[i].Failed = true;
+                NoteGap(_open[i].Receiver, channel != ChannelClass, channel == ChannelClass);
+                return false;
+            }
+            _open[i].Observed |= (byte)bit;
+            return true;
+        }
+        NoteUnscopedPickup(channel);
+        return false;
+    }
+
+    // A PickupAmmo observed outside any open ReceiveAmmoGive delivery: the packet patch missed or something
+    // else wrote the storage. The receiver cannot be named, so the whole run's proof is withdrawn.
+    public void NoteUnscopedPickup(int channel)
+    {
+        if (!_active || _frozen || !_masterAtStart || _roleChanged) return;
+        _globalGap = true;
+    }
+
+    public void NoteStorageUnavailable(long handle)
+    {
+        if (!_active || _frozen) return;
+        for (int i = 0; i < _open.Length; i++)
+        {
+            if (!_open[i].Used || _open[i].Id != handle) continue;
+            _open[i].Failed = true;
+            NoteGap(_open[i].Receiver, true, true);
+            return;
+        }
+        _globalGap = true;
+    }
+
+    public void NoteUnattributedDelivery()
+    {
+        if (!_active || _frozen || !_masterAtStart || _roleChanged) return;
+        _globalGap = true;
+    }
+
+    public void NoteGap(ulong receiver, bool ammo, bool tool)
+    {
+        if (!_active || _frozen) return;
+        byte bits = (byte)((ammo ? LocalSupplyBits.Ammo : 0) | (tool ? LocalSupplyBits.Tool : 0));
+        if (bits == 0) bits = (byte)(LocalSupplyBits.Ammo | LocalSupplyBits.Tool);
+        if (receiver == 0UL) { _globalGap = true; return; }
+        _gaps.TryGetValue(receiver, out byte old);
+        _gaps[receiver] = (byte)(old | bits);
+    }
+
+    public void NoteGlobalGap()
+    {
+        if (_active && !_frozen) _globalGap = true;
+    }
+
+    public bool EndDelivery(long handle)
+    {
+        if (!_active || _frozen || handle == 0L) return false;
+        for (int i = 0; i < _open.Length; i++)
+        {
+            if (!_open[i].Used || _open[i].Id != handle) continue;
+            Delivery delivery = _open[i];
+            _open[i] = default;
+            byte missed = (byte)(delivery.Expected & ~delivery.Observed);
+            if ((missed & 0x3) != 0) NoteGap(delivery.Receiver, true, false);
+            if ((missed & 0x4) != 0) NoteGap(delivery.Receiver, false, true);
+            // Only a real positive remote callback that closed cleanly and matched every expected pickup proves
+            // the route; an empty/all-zero, corrupt, mismatched or gapped callback never testifies for other seats.
+            if (delivery.Remote && !delivery.Failed && delivery.Expected != 0 && delivery.Observed == delivery.Expected
+                && !_gaps.ContainsKey(delivery.Receiver))
+                _routeObserved = true;
+            return true;
+        }
+        return false;
+    }
+
+    public void Freeze()
+    {
+        if (!_active || _frozen) return;
+        _frozen = true;
+        _frozenMaster = _lastMaster;
+    }
+
+    public byte Mask(ulong receiver, bool isLocal, bool isBot, bool inSlot, bool isMasterNow)
+    {
+        if (!_active || !_anchored || _roleChanged || _globalGap || !_startRosterKnown || _rosterGap || !_hooksComplete || !_masterAtStart) return 0;
+        if (receiver == 0UL || !inSlot || isLocal || isBot) return 0;
+        bool master = _frozen ? _frozenMaster : isMasterNow;
+        if (!master || master != _masterAtStart) return 0;
+        if (!_startRoster.Contains(receiver) || _left.Contains(receiver)) return 0;
+        if ((!_bindingVerified && !_routeObserved) || HasOpen(receiver)) return 0;
+        _gaps.TryGetValue(receiver, out byte gap);
+        return (byte)((LocalSupplyBits.Ammo | LocalSupplyBits.Tool) & ~gap);
+    }
+
+    private bool HasOpen(ulong receiver)
+    {
+        for (int i = 0; i < _open.Length; i++)
+            if (_open[i].Used && _open[i].Receiver == receiver) return true;
+        return false;
+    }
+
+    private static bool SharesReadable(double share)
+        => double.IsFinite(share) && share >= 0;
 
     private static bool ContainsZero(IReadOnlyList<ulong> values)
     {

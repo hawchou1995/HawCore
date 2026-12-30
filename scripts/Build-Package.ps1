@@ -36,7 +36,9 @@ foreach ($required in @(
 if ([string]::IsNullOrWhiteSpace($GTFO_API_DLL) -or -not (Test-Path -LiteralPath $GTFO_API_DLL -PathType Leaf)) { throw 'Pass -GTFO_API_DLL pointing to GTFO-API 0.6.1.' }
 $GTFO_API_DLL = (Resolve-Path -LiteralPath $GTFO_API_DLL).Path
 $outputPath = $BuildOutputDirectory.TrimEnd('\') + '\'
-& $DotnetExe build $projectFile --configuration $Configuration --verbosity minimal "-p:GTFO_DIR=$GTFO_DIR" "-p:GTFO_API_DLL=$GTFO_API_DLL" "-p:OutputPath=$outputPath"
+# The package ships a single DLL without a PDB; DebugType=none keeps the compiler from embedding the
+# build machine's absolute PDB path in the PE debug directory (RSDS).
+& $DotnetExe build $projectFile --configuration $Configuration --verbosity minimal "-p:GTFO_DIR=$GTFO_DIR" "-p:GTFO_API_DLL=$GTFO_API_DLL" "-p:OutputPath=$outputPath" "-p:DebugType=none" "-p:DebugSymbols=false" "-p:Deterministic=true"
 if ($LASTEXITCODE -ne 0) { throw "HawCore build failed with exit code $LASTEXITCODE" }
 $pluginDll = Join-Path $BuildOutputDirectory 'HawCore.dll'
 if (-not (Test-Path -LiteralPath $pluginDll -PathType Leaf)) { throw "Build did not produce $pluginDll" }

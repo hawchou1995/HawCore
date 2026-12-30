@@ -311,7 +311,7 @@ internal sealed partial class WeaponCardOverlay : MonoBehaviour
     internal void ClosePage(CM_PageLoadout page){if(closingLifecycle)return;if((active!=null&&Same(active.Page,page))||(pending!=null&&Same(pending.Page,page)))CancelPopup();}
     [HideFromIl2Cpp]
     internal void CancelPopup()
-    {generation++;press.Cancel();ResetReorderRetry();active=null;pending=null;window=null;menu=WeaponControlKind.None;status="";ratings=new Dictionary<(int,string),WeaponCardRating>();entryByPtr.Clear();uniqueIds.Clear();layoutSeen.Clear();refreshEntries=null;cardCache.Clear();InvalidateLayout();}
+    {generation++;press.Cancel();ResetReorderRetry();active=null;pending=null;window=null;menu=WeaponControlKind.None;status="";ratings=new Dictionary<(int,string),WeaponCardRating>();entryByPtr.Clear();uniqueIds.Clear();layoutSeen.Clear();refreshEntries=null;cardCache.Clear();iconCache.Clear();InvalidateLayout();}
     private void ResetReorderRetry(){reorderRetry.Reset();lastReorderReason="";}
     [HideFromIl2Cpp]
     private void InvalidateLayout(){layout=null;layoutFrame=-1;layoutScroll=float.NaN;layoutSerial++;}
