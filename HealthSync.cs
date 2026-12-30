@@ -314,8 +314,13 @@ public sealed class HawNetworkCoordinator : IDisposable
     private long sessionToken;
     private double lastHostFrameAt = double.NegativeInfinity;
     private double lastProbeAt = double.NegativeInfinity;
-    private int lastReadyPeerCount;
+    private long scoreSeq;
+    private double lastScoreSentAt = double.NegativeInfinity;
+    private readonly Dictionary<ulong, long> lastSentScoreVersions = new();
+    private readonly HashSet<string> lastReadyPeers = new(StringComparer.Ordinal);
+    private long lastReadyRevision;
     private HandshakeTransportState lastHandshakeState;
+    private bool scoreForceSend;
 
     public HawNetworkCoordinator(HawCoreService service, HawConsumerApi consumer, IHawTransport transport,
         Func<HawNetworkContextSnapshot> contextProvider, Action<string>? log = null)
@@ -346,6 +351,7 @@ public sealed class HawNetworkCoordinator : IDisposable
     public void Tick(double now)
     {
         if (disposed) return;
+        if (hasSession) CombatScoreSync.Activate(service);
         if (transport is SnetTransport snet) snet.Pump();
         if (now - lastTickAt < TickIntervalSeconds) return;
         lastTickAt = now;
@@ -379,7 +385,9 @@ public sealed class HawNetworkCoordinator : IDisposable
                 service.PruneExpiredHealth();
                 lastPruneAt = now;
             }
+            RefreshReadyTracking();
             FlushHost(now, ctx.Round);
+            FlushScores(now, ctx.Round);
         }
         else if (handshake != null)
         {
@@ -461,21 +469,29 @@ public sealed class HawNetworkCoordinator : IDisposable
 
         service.SetHostRole(ctx.IsMaster);
         service.StartNewRound(new RoundId(ctx.Round));
+        service.ScoreSessionActive = true;
         consumer.ResetHandshake();
+        lastReadyPeers.Clear();
+        lastReadyRevision = 0;
+        scoreForceSend = false;
+        scoreSeq = 0;
+        lastScoreSentAt = double.NegativeInfinity;
+        lastSentScoreVersions.Clear();
+        CombatScoreSync.Activate(service);
 
-        var advertised = new HawVersion(Protocol.Version, Protocol.KillOptionalMinor);
+        var advertised = new HawVersion(Protocol.Version, Protocol.ScoreOptionalMinor);
         if (activeIsHost)
         {
             sessionToken = NewSessionToken();
             healthSeq = 0;
             // StartSession seeds once below; do not immediately recapture in Tick.
             lastProbeAt = now;
-            lastReadyPeerCount = 0;
             handshake = new HandshakeTransport(transport, advertised, true,
                 ctx.LocalSender, ctx.Round, log, null, null, () => sessionToken);
             HawHealthCaptureBridge.HostSink = hostSink;
             service.Kills.BeginSession(sessionToken, ctx.Round, ctx.LocalSender, SendKillToCapablePeers, log);
             service.HostKillSessionActive = true;
+            if (ulong.TryParse(ctx.LocalSender, out ulong localLookup)) service.EnsureKnownScorePlayer(localLookup);
             if (HostKillCapture.Installed) HostKillCapture.Sink = service.Kills.CaptureSink;
             aggregator.Clear();
             ProbeAlive(now);
@@ -493,7 +509,6 @@ public sealed class HawNetworkCoordinator : IDisposable
             service.Kills.BeginClientSession(ctx.Round, hostSender, log);
         }
     }
-
     private bool SendKillToCapablePeers(MessageEnvelope envelope)
     {
         var peers = handshake?.KillReadyPeers;
@@ -511,8 +526,6 @@ public sealed class HawNetworkCoordinator : IDisposable
     {
         var peers = handshake?.ReadyPeers;
         int peerCount = peers?.Count ?? 0;
-        if (peerCount > lastReadyPeerCount) aggregator.MarkAllDirty();
-        lastReadyPeerCount = peerCount;
         if (!aggregator.Collect(now, collected, peerCount > 0)) return;
         long envelopeSeq = ++healthSeq;
         batch.Clear();
@@ -537,6 +550,86 @@ public sealed class HawNetworkCoordinator : IDisposable
         }
     }
 
+    // Tracks Ready changes by revision and peer identity (not only by count): a same-count reconnect or
+    // swap marks live monsters dirty and forces a score resend so newly Ready peers get current state.
+    private void RefreshReadyTracking()
+    {
+        var peers = handshake?.ReadyPeers;
+        long revision = handshake?.ReadyRevision ?? 0L;
+        int count = peers?.Count ?? 0;
+        bool changed = revision != lastReadyRevision;
+        if (!changed)
+        {
+            int matches = 0;
+            if (peers != null)
+                foreach (var peer in peers)
+                    if (lastReadyPeers.Contains(peer)) matches++;
+            changed = matches != count || lastReadyPeers.Count != count;
+        }
+        if (!changed) return;
+        lastReadyRevision = revision;
+        lastReadyPeers.Clear();
+        if (peers != null)
+            foreach (var peer in peers)
+            {
+                lastReadyPeers.Add(peer);
+                if (ulong.TryParse(peer, out ulong lookup)) service.EnsureKnownScorePlayer(lookup);
+            }
+        if (count == 0) return;
+        aggregator.MarkAllDirty();
+        scoreForceSend = true;
+    }
+
+    // Cumulative score snapshots are independent of health: they are sent on row change, periodic
+    // heartbeat, and every Ready (re)join, even when no health entries exist.
+    private void FlushScores(double now, string round)
+    {
+        var peers = handshake?.ScoreReadyPeers;
+        if (peers == null || peers.Count == 0) return;
+        TeamScoreRow[] rows = service.SnapshotScoreRows();
+        bool changed = rows.Length != lastSentScoreVersions.Count;
+        if (!changed)
+        {
+            for (int i = 0; i < rows.Length; i++)
+            {
+                if (!lastSentScoreVersions.TryGetValue(rows[i].Lookup, out long version) || version != rows[i].Version)
+                {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (!scoreForceSend)
+        {
+            if (changed)
+            {
+                if (now - lastScoreSentAt < TeamScoreSync.MinSendIntervalSeconds) return;
+            }
+            else if (now - lastScoreSentAt < TeamScoreSync.HeartbeatSeconds)
+            {
+                return;
+            }
+        }
+        long seq = ++scoreSeq;
+        var envelope = new MessageEnvelope(Protocol.Version, Protocol.HawCoreNamespace, TeamScoreWire.SnapshotType,
+            round, activeLocal, seq, sessionToken, TeamScoreWire.Encode(service.ScoreRoundKey, rows));
+        try
+        {
+            if (transport is SnetTransport snet) snet.SendTo(envelope, peers);
+            else transport.Send(envelope);
+        }
+        catch (Exception error)
+        {
+            log?.Invoke("[HawCore] host score send failed: " + error.GetType().Name);
+            return;
+        }
+        lastScoreSentAt = now;
+        scoreForceSend = false;
+        lastSentScoreVersions.Clear();
+        for (int i = 0; i < rows.Length; i++) lastSentScoreVersions[rows[i].Lookup] = rows[i].Version;
+        TeamScoreDiagnostics.Increment(ref TeamScoreDiagnostics.Sent);
+    }
+
     private void OnTransportReceived(MessageEnvelope envelope)
     {
         if (!hasSession || activeIsHost) return;
@@ -544,7 +637,8 @@ public sealed class HawNetworkCoordinator : IDisposable
         if (!SameSender(envelope.Sender, activeHost)) return;
         bool isHealth = string.Equals(envelope.Type, HawHealthWire.BatchType, StringComparison.Ordinal);
         bool isKill = string.Equals(envelope.Type, HostKillWire.EventType, StringComparison.Ordinal);
-        if (!isHealth && !isKill) return;
+        bool isScore = string.Equals(envelope.Type, TeamScoreWire.SnapshotType, StringComparison.Ordinal);
+        if (!isHealth && !isKill && !isScore) return;
         try
         {
             if (isHealth)
@@ -561,9 +655,21 @@ public sealed class HawNetworkCoordinator : IDisposable
                     HawNetDiagnostics.Log("health.batch rejected", log);
                 }
             }
-            else if (!service.Kills.TryDispatchRemote(envelope, service))
+            else if (isKill)
             {
-                HawNetDiagnostics.Log("kill.event rejected", log);
+                if (!service.Kills.TryDispatchRemote(envelope, service))
+                {
+                    HawNetDiagnostics.Log("kill.event rejected", log);
+                }
+            }
+            else
+            {
+                TeamScoreDiagnostics.Increment(ref TeamScoreDiagnostics.Received);
+                if (!service.AcceptMessage(envelope, true, out _))
+                {
+                    TeamScoreDiagnostics.Increment(ref TeamScoreDiagnostics.Rejected);
+                    HawNetDiagnostics.Log("score.snapshot rejected", log);
+                }
             }
         }
         catch { }
@@ -577,10 +683,15 @@ public sealed class HawNetworkCoordinator : IDisposable
         hasSession = false;
         ResetRetrySchedule();
         lastHandshakeState = HandshakeTransportState.Idle;
-        lastReadyPeerCount = 0;
+        lastReadyPeers.Clear();
+        lastReadyRevision = 0;
+        scoreForceSend = false;
+        lastSentScoreVersions.Clear();
         if (ReferenceEquals(HawHealthCaptureBridge.HostSink, hostSink)) HawHealthCaptureBridge.HostSink = null;
         service.HostKillSessionActive = false;
+        service.ScoreSessionActive = false;
         service.Kills.EndSession();
+        CombatScoreSync.Deactivate(service);
         if (wasHost)
         {
             if (ReferenceEquals(HostKillCapture.Sink, service.Kills.CaptureSink)) HostKillCapture.Sink = null;

@@ -15,7 +15,7 @@ internal sealed partial class WeaponCardOverlay : MonoBehaviour
     public WeaponCardOverlay(IntPtr ptr):base(ptr){}
     internal sealed record Entry(CM_InventorySlotItem Item,int Ordinal,nint GearPointer,uint Checksum,WeaponStatCardData? Data)
     {
-        internal WeaponCardRow? Row => Data==null?null:new(Data.StableId,Data.GameplayId,Data.Slot,Data.Metrics,Ordinal,Data.ComparisonModel);
+        internal WeaponCardRow? Row => Data==null?null:new(Data.StableId,Data.GameplayId,Data.Slot,Data.Metrics,Ordinal,Data.ComparisonModel){Extra=Data.Extra};
     }
     internal sealed class Opening(CM_PlayerLobbyBar bar,CM_PageLoadout page,WeaponCardScope scope)
     {
@@ -24,17 +24,17 @@ internal sealed partial class WeaponCardOverlay : MonoBehaviour
     }
     private sealed record RowHit(Entry Entry,WeaponUiRect Row,WeaponUiRect Star,bool Hovered,bool StarInteractive);
     private sealed record MenuHit(WeaponControl Control,WeaponUiRect Rect,string Label);
-    private sealed record Frame(WeaponUiRect Screen,WeaponUiRect Clip,WeaponUiRect Info,WeaponSortRects Controls,RowHit[] Rows,MenuHit[] Menu,float X,float Y,bool CursorValid,bool HeaderInteractive,bool MenuInteractive);
+    private sealed record Frame(WeaponUiRect Screen,WeaponUiRect Clip,WeaponUiRect Info,WeaponSortRects Controls,RowHit[] Rows,MenuHit[] Menu,float X,float Y,bool CursorValid,bool HeaderInteractive,bool MenuInteractive,long Epoch=0);
     private ManualLogSource? logger;private WeaponCardState? state;private WeaponCardWeights? weights;private string statePath="";
     private bool featureEnabled,stopped,readOnlyPopup,closingLifecycle,lastDisableOk=true;private HashSet<string> uniqueIds=new(StringComparer.Ordinal);private Dictionary<nint,Entry> entryByPtr=new();private readonly HashSet<nint> layoutSeen=new();private readonly HashSet<nint> topHover=new();private long generation;private Opening? pending;private Opening? active;private CM_ScrollWindow? window;
     private readonly WeaponPressGate press=new();private WeaponControlKind menu;private string status="";
     private IReadOnlyDictionary<(int Slot,string StableId),WeaponCardRating> ratings=new Dictionary<(int,string),WeaponCardRating>();
     private int layoutFrame=-1;private float layoutScroll=float.NaN;private Frame? layout;private int pendingFrames;private float pendingDeadline,pendingNextRead;private int diagnosticBudget=18;private int geometryStamp=-1;private bool pickerFaultLogged;private bool hoverDiagnosticLogged;private bool pressDiagnosticDown;
+    private long layoutSerial;private long viewEpoch;private float viewScroll=float.NaN;private long viewGeneration=long.MinValue,viewLayout=long.MinValue;
     private int overlayFaultBudget=3,overlayFaultFrame=-1;private readonly HashSet<string> overlayFaultSites=new(StringComparer.Ordinal);private bool drawTimeFirst,visibleDiagLogged;private int drawTimeBudget=5;
     private readonly Dictionary<int,int> unratedSlotBudget=new();private readonly HashSet<string> unratedSeen=new(StringComparer.Ordinal);private int actionDiagBudget=12;
     private Entry[]? refreshEntries;private int refreshIndex;private float nextRefresh;private float nextRead;
     private readonly WeaponRetryController reorderRetry=new();private string lastReorderReason="";
-    private static readonly string[] MetricLabels={"普通DPS","标准弱点DPS","弹匣总伤","补给效率","扳机伤害","综合评分"};
     [HideFromIl2Cpp]
     internal void Initialize(ManualLogSource log,WeaponCardState preferences,WeaponCardWeights scoring,string path,bool initiallyEnabled)
     {logger=log;state=preferences;weights=scoring;statePath=path;featureEnabled=initiallyEnabled;}
@@ -299,13 +299,12 @@ internal sealed partial class WeaponCardOverlay : MonoBehaviour
         if(!NativeMatches(w.m_contentItems,s.Entries,s)){CancelPopup();return;}
         bool changed=s.Entries.Where((old,i)=>!WeaponStats.SameData(old.Data,complete[i].Data)).Any();
         if(!changed)return;s.Entries=complete;IndexEntries(complete);RecalculateRatings();InvalidateLayout();cardCache.Clear();
-        if(state?.GetSort(s.Scope).Metric==WeaponCardRanking.OverallSortMetric){press.Cancel();menu=WeaponControlKind.None;Reorder();}
-        else if(state?.GetSort(s.Scope).Metric!=null)Status("数据已刷新 · 下次排序生效");
+        if(state?.GetSort(s.Scope).Metric!=null){press.Cancel();menu=WeaponControlKind.None;Reorder();}
     }
     [HideFromIl2Cpp]
     private static bool Focused(){try{return Application.isFocused;}catch{return false;}}
     [HideFromIl2Cpp]
-    private void LoseFocus(){menu=WeaponControlKind.None;press.LoseFocus();cardCache.Clear();InvalidateLayout();}
+    private void LoseFocus(){menu=WeaponControlKind.None;press.LoseFocus();cardCache.Clear();InvalidateLayout();ClearHoverKeep();}
     [HideFromIl2Cpp]
     internal void CloseBar(CM_PlayerLobbyBar bar){if(closingLifecycle)return;if((active!=null&&Same(active.Bar,bar))||(pending!=null&&Same(pending.Bar,bar)))CancelPopup();}
     [HideFromIl2Cpp]
@@ -315,7 +314,14 @@ internal sealed partial class WeaponCardOverlay : MonoBehaviour
     {generation++;press.Cancel();ResetReorderRetry();active=null;pending=null;window=null;menu=WeaponControlKind.None;status="";ratings=new Dictionary<(int,string),WeaponCardRating>();entryByPtr.Clear();uniqueIds.Clear();layoutSeen.Clear();refreshEntries=null;cardCache.Clear();InvalidateLayout();}
     private void ResetReorderRetry(){reorderRetry.Reset();lastReorderReason="";}
     [HideFromIl2Cpp]
-    private void InvalidateLayout(){layout=null;layoutFrame=-1;layoutScroll=float.NaN;}
+    private void InvalidateLayout(){layout=null;layoutFrame=-1;layoutScroll=float.NaN;layoutSerial++;}
+    [HideFromIl2Cpp]
+    private long FrameEpoch(float scroll)
+    {
+        // Camera/mouse projection drift is not a view change: only native scroll, rebind/generation or a real layout reset opens a new anchor epoch.
+        if(!viewScroll.Equals(scroll)||viewGeneration!=generation||viewLayout!=layoutSerial){viewScroll=scroll;viewGeneration=generation;viewLayout=layoutSerial;viewEpoch++;}
+        return viewEpoch;
+    }
     [HideFromIl2Cpp]
     private bool TryOrdered(Opening s,Entry[] entries,out Entry[] result,out bool metricApplied)
     {
@@ -683,18 +689,18 @@ internal sealed partial class WeaponCardOverlay : MonoBehaviour
             geometryStamp=geometryStamp<0?frame:int.MaxValue;
         }
         if(!hoverDiagnosticLogged&&diagnosticBudget>0&&pointer&&clip.Contains(mx,my)){hoverDiagnosticLogged=true;diagnosticBudget--;try{var uiRow=rows.FirstOrDefault(x=>x.Row.Contains(mx,my));logger?.LogInfo($"[WeaponCardDiag] pointer in clip rows={rows.Count} matching={rows.Count(x=>x.Row.Contains(mx,my))} hover={rows.Count(x=>x.Hovered)} top={topHover.Count} row={uiRow?.Row} star={uiRow?.Star} starInteractive={uiRow?.StarInteractive}");}catch{}}
-        var options=MenuRects(controls,screen);layout=new Frame(screen,clip,anchor,controls,rows.ToArray(),options,mx,my,pointer,WeaponNativeHitPolicy.Header(hoverAvailable,w.Pointer,topHover),WeaponNativeHitPolicy.Dropdown(hoverAvailable,w.Pointer,topHover,entryByPtr.Keys));layoutFrame=frame;layoutScroll=scroll;return layout;
+        var options=MenuRects(controls,screen);layout=new Frame(screen,clip,anchor,controls,rows.ToArray(),options,mx,my,pointer,WeaponNativeHitPolicy.Header(hoverAvailable,w.Pointer,topHover),WeaponNativeHitPolicy.Dropdown(hoverAvailable,w.Pointer,topHover,entryByPtr.Keys),FrameEpoch(scroll));layoutFrame=frame;layoutScroll=scroll;return layout;
     }
     [HideFromIl2Cpp]
     private MenuHit[] MenuRects(WeaponSortRects controls,WeaponUiRect screen)
     {
         if(!controls.Valid||readOnlyPopup||active==null||!WeaponCardRanking.IsRankedSlot(active.Scope.Slot)||menu is not (WeaponControlKind.Metric or WeaponControlKind.Direction))return Array.Empty<MenuHit>();
         bool metric=menu==WeaponControlKind.Metric;var anchor=metric?controls.Metric:controls.Direction;
-        var labels=metric?new[]{"原始顺序"}.Concat(MetricLabels).ToArray():new[]{"降序","升序"};
+        var labels=WeaponSortMenuPolicy.MenuLabels(metric);
         float h=Math.Clamp(anchor.H,20,30),width=Math.Min(screen.W-16,Math.Max(anchor.W,metric?154:76));if(width<=0)return Array.Empty<MenuHit>();
         float x=Math.Clamp(anchor.X,screen.X+8,screen.Right-8-width),height=labels.Length*h,y=anchor.Bottom+2;
         if(y+height>screen.Bottom-8)y=anchor.Y-2-height;if(y<screen.Y+8)return Array.Empty<MenuHit>();
-        return labels.Select((label,index)=>new MenuHit(new WeaponControl(metric?WeaponControlKind.MetricOption:WeaponControlKind.DirectionOption,null,metric?index-1:index),new WeaponUiRect(x,y+index*h,width,h),label)).ToArray();
+        return labels.Select((label,index)=>new MenuHit(WeaponSortMenuPolicy.MenuControl(metric,index),new WeaponUiRect(x,y+index*h,width,h),label)).ToArray();
     }
     [HideFromIl2Cpp]
     private static WeaponUiRect ProjectCollider(Camera cam,Collider2D? collider)

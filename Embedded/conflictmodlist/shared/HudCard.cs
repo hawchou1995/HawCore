@@ -6,7 +6,7 @@ namespace TeamModVersions;
 internal static class HudCard
 {
     internal const int Rows = 5; // source/age + game payload + at most three directed edges
-    internal const string Legend = "队伍网络  |  进程 P2P 载荷 KiB/s（不含探针）  |  往返 / 波动 ms：探针报往返上限，应用波动含轮询  |  探针缺收 / 缺发 %  |  — 未知";
+    internal const string Legend = "队伍网络  |  进程 P2P 载荷 KiB/s（不含探针）  |  单程估算按上下行近似对称取往返一半  |  往返 / 波动 ms：探针报往返上限，应用波动含轮询  |  探针缺收 / 缺发 %  |  — 未知";
     internal static int Fill(string[] lines, bool local, string[,] cells, int card)
     {
         int row = 2;

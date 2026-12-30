@@ -70,6 +70,25 @@ internal static class WeaponPickerCategoryPolicy
     internal static bool CanRebind(bool localPage,bool sameWindow,bool visible,bool sameRundown,int oldSlot,int newSlot)
         =>localPage&&sameWindow&&visible&&sameRundown&&oldSlot!=newSlot&&WeaponCardRanking.IsGearSlot(oldSlot)&&WeaponCardRanking.IsGearSlot(newSlot);
 }
+/// <summary>Non-visual sort menu and toolbar label mapping shared by the picker overlay and offline QA.</summary>
+internal static class WeaponSortMenuPolicy
+{
+    internal const int MaxMetric = WeaponCardRanking.MaxSortMetric;
+    internal const string RawLabel = "原始顺序";
+    internal static readonly string[] MetricLabels =
+        { "普通DPS", "标准弱点DPS", "弹匣总伤", "补给效率", "扳机伤害", "综合评分", "精准倍率", "有效射程", "硬直DPS", "换弹时间", "换弹效率" };
+    // Toolbar keeps the existing compact raw labels for 0..4 and shows sort key 5..10 from this table.
+    internal static string ToolbarLabel(int? metric) => metric is int index && index >= 0
+        ? index < WeaponCardUi.MetricCount ? WeaponCardUi.MetricLabels[index]
+            : index < MetricLabels.Length ? MetricLabels[index] : RawLabel
+        : RawLabel;
+    internal static string[] MenuLabels(bool metric) => metric
+        ? new[] { RawLabel }.Concat(MetricLabels).ToArray()
+        : new[] { "降序", "升序" };
+    internal static WeaponControl MenuControl(bool metric, int index) => metric
+        ? new WeaponControl(WeaponControlKind.MetricOption, null, index - 1)
+        : new WeaponControl(WeaponControlKind.DirectionOption, null, index);
+}
 internal enum WeaponControlKind{None,Metric,Direction,Reset,Star,MetricOption,DirectionOption,Dismiss}
 internal readonly record struct WeaponControl(WeaponControlKind Kind,string? Key=null,int Option=-1)
 {

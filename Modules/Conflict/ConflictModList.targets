@@ -10,6 +10,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\LobbyInventory.cs" Link="Modules\Conflict\Linked\LobbyInventory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\LobbyNetworkHud.cs" Link="Modules\Conflict\Linked\LobbyNetworkHud.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\LobbyPerfTrace.cs" Link="Modules\Conflict\Linked\LobbyPerfTrace.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\GnoLatencyLink.cs" Link="Modules\Conflict\Linked\GnoLatencyLink.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\SteamRouteEstimate.cs" Link="Modules\Conflict\Linked\SteamRouteEstimate.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\src\TeamNetwork.cs" Link="Modules\Conflict\Linked\TeamNetwork.cs" />
 
@@ -23,7 +24,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\shared\NetworkService.cs" Link="Modules\Conflict\Linked\NetworkService.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\shared\NetworkWire.cs" Link="Modules\Conflict\Linked\NetworkWire.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\shared\PanelAnchor.cs" Link="Modules\Conflict\Linked\PanelAnchor.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\shared\PanelModel.cs" Link="Modules\Conflict\Linked\PanelModel.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\shared\PanelPointer.cs" Link="Modules\Conflict\Linked\PanelPointer.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\shared\RouteMarkerPublication.cs" Link="Modules\Conflict\Linked\RouteMarkerPublication.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\conflictmodlist\shared\SlotHudLayout.cs" Link="Modules\Conflict\Linked\SlotHudLayout.cs" />

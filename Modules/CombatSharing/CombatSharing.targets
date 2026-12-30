@@ -1,0 +1,65 @@
+<Project>
+  <!-- CombatSharing：把面板工程的采集、账本与 Squad v8 协议以同一份只读链接源码编进 HawCore.dll，
+       命名空间保持 HawChow.GTFOCombatPanel；共享源位于 Embedded/CombatSharing/，面板自身从编译中移除这些文件并改为引用 HawCore.dll（薄 UI）。
+       不链接面板的 Plugin.cs、UI 绘制/存档文件与测试。新增的 *.cs 由 SDK 默认 glob 自动编译。 -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\AccuracyPatches.cs" Link="Modules\CombatSharing\Legacy\AccuracyPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\BlinkCompletionLedger.cs" Link="Modules\CombatSharing\Legacy\BlinkCompletionLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\CombatMerge.cs" Link="Modules\CombatSharing\Legacy\CombatMerge.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\CombatStats.cs" Link="Modules\CombatSharing\Legacy\CombatStats.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\CombatSync.cs" Link="Modules\CombatSharing\Legacy\CombatSync.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\CombatTracker.cs" Link="Modules\CombatSharing\Legacy\CombatTracker.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\DamagePatches.cs" Link="Modules\CombatSharing\Legacy\DamagePatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\DisinfectionBracket.cs" Link="Modules\CombatSharing\Legacy\DisinfectionBracket.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\EnemyDeathLedger.cs" Link="Modules\CombatSharing\Legacy\EnemyDeathLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\EwcBridge.cs" Link="Modules\CombatSharing\Legacy\EwcBridge.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\EwcDamageBridge.cs" Link="Modules\CombatSharing\Legacy\EwcDamageBridge.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\EwcProjectileBridge.cs" Link="Modules\CombatSharing\Legacy\EwcProjectileBridge.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\EwcReconcile.cs" Link="Modules\CombatSharing\Legacy\EwcReconcile.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ExpeditionMetadata.cs" Link="Modules\CombatSharing\Legacy\ExpeditionMetadata.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\FriendlyFireAttributionLedger.cs" Link="Modules\CombatSharing\Legacy\FriendlyFireAttributionLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\HandshakePolicy.cs" Link="Modules\CombatSharing\Legacy\HandshakePolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\HealthLossLedger.cs" Link="Modules\CombatSharing\Legacy\HealthLossLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\HealthLossPatches.cs" Link="Modules\CombatSharing\Legacy\HealthLossPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\HostKillSync.cs" Link="Modules\CombatSharing\Legacy\HostKillSync.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ImpactMetrics.cs" Link="Modules\CombatSharing\Legacy\ImpactMetrics.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ImpactPatches.cs" Link="Modules\CombatSharing\Legacy\ImpactPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\Localization.cs" Link="Modules\CombatSharing\Legacy\Localization.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\MedicalCoverage.cs" Link="Modules\CombatSharing\Legacy\MedicalCoverage.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\MedicalPackEvidence.cs" Link="Modules\CombatSharing\Legacy\MedicalPackEvidence.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\MedicalReceipts.cs" Link="Modules\CombatSharing\Legacy\MedicalReceipts.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\OptionalDamageEvents.cs" Link="Modules\CombatSharing\Legacy\OptionalDamageEvents.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\OptionalProjectileEvents.cs" Link="Modules\CombatSharing\Legacy\OptionalProjectileEvents.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\PackApplication.cs" Link="Modules\CombatSharing\Legacy\PackApplication.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\PackApplicationPatches.cs" Link="Modules\CombatSharing\Legacy\PackApplicationPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\PenetrationReport.cs" Link="Modules\CombatSharing\Legacy\PenetrationReport.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ProjectileAccuracyLedger.cs" Link="Modules\CombatSharing\Legacy\ProjectileAccuracyLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\RemoteScanPatches.cs" Link="Modules\CombatSharing\Legacy\RemoteScanPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ReviveAttributionLedger.cs" Link="Modules\CombatSharing\Legacy\ReviveAttributionLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\RundownKeyResolver.cs" Link="Modules\CombatSharing\Legacy\RundownKeyResolver.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ScanPatches.cs" Link="Modules\CombatSharing\Legacy\ScanPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ScanRoundEstimates.cs" Link="Modules\CombatSharing\Legacy\ScanRoundEstimates.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ScanSession.cs" Link="Modules\CombatSharing\Legacy\ScanSession.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ScanTagLedger.cs" Link="Modules\CombatSharing\Legacy\ScanTagLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ScannerCooldown.cs" Link="Modules\CombatSharing\Legacy\ScannerCooldown.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ScoutSleepPolicy.cs" Link="Modules\CombatSharing\Legacy\ScoutSleepPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SentryShotLedger.cs" Link="Modules\CombatSharing\Legacy\SentryShotLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SettlementRows.cs" Link="Modules\CombatSharing\Legacy\SettlementRows.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SquadCapability.cs" Link="Modules\CombatSharing\Legacy\SquadCapability.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SquadDiagnostics.cs" Link="Modules\CombatSharing\Legacy\SquadDiagnostics.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SquadExchange.cs" Link="Modules\CombatSharing\Legacy\SquadExchange.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SquadNet.cs" Link="Modules\CombatSharing\Legacy\SquadNet.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SquadPackets.cs" Link="Modules\CombatSharing\Legacy\SquadPackets.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SquadSpawns.cs" Link="Modules\CombatSharing\Legacy\SquadSpawns.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SupplyEfficiency.cs" Link="Modules\CombatSharing\Legacy\SupplyEfficiency.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SupplyGiverPatches.cs" Link="Modules\CombatSharing\Legacy\SupplyGiverPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SupplyPatches.cs" Link="Modules\CombatSharing\Legacy\SupplyPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SupplyTracker.cs" Link="Modules\CombatSharing\Legacy\SupplyTracker.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SupplyUse.cs" Link="Modules\CombatSharing\Legacy\SupplyUse.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SyncLogPolicy.cs" Link="Modules\CombatSharing\Legacy\SyncLogPolicy.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\SyncProtocol.cs" Link="Modules\CombatSharing\Legacy\SyncProtocol.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ToolImpactLedger.cs" Link="Modules\CombatSharing\Legacy\ToolImpactLedger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ToolPatches.cs" Link="Modules\CombatSharing\Legacy\ToolPatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\..\Embedded\CombatSharing\ToolStatsTracker.cs" Link="Modules\CombatSharing\Legacy\ToolStatsTracker.cs" />
+  </ItemGroup>
+</Project>

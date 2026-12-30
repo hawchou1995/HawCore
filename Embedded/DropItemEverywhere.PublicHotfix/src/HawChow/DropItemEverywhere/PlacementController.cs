@@ -1,6 +1,7 @@
 using System;
 using Agents;
 using BepInEx.Logging;
+using Il2CppInterop.Runtime.InteropTypes;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Player;
 using UnityEngine;
@@ -45,6 +46,23 @@ public sealed class PlacementController : MonoBehaviour
 	private float _placeHeldSeconds;
 
 	private float _placeReleaseSeconds;
+	private int _containerHeldTargetId;
+
+	private int _containerHeldItemId;
+
+	private bool _containerHoldIdentitySet;
+
+	private int _placeTargetId;
+
+	private int _placeHeldItemId;
+
+	private bool _placeHoldIdentitySet;
+
+	private bool _containerAwaitRelease;
+
+	private bool _placeAwaitRelease;
+
+	private int _agentBindFrame = -1;
 
 	public LocalPlayerAgent Agent;
 
@@ -104,23 +122,113 @@ public sealed class PlacementController : MonoBehaviour
 
 	private void Awake()
 	{
-		_instance = this;
+		if (DropPolicy.ShouldClaimOnAwake(HasValidCurrentInstance()))
+		{
+			_instance = this;
+			_agentBindFrame = Time.frameCount;
+		}
+	}
+
+	private void OnEnable()
+	{
+		TryRestoreIdentity();
+	}
+
+	private bool IsCurrentInstance()
+	{
+		return (Object)(object)_instance == (Object)(object)this;
+	}
+
+	private static bool HasValidCurrentInstance()
+	{
+		PlacementController current = _instance;
+		if ((Object)(object)current == (Object)null || !current.isActiveAndEnabled)
+		{
+			return false;
+		}
+		// Only the same frame as Awake's AddComponent->Agent assignment may excuse a missing Agent.
+		if ((Object)(object)current.Agent == (Object)null)
+		{
+			return DropPolicy.IsAgentBindWindowOpen(current._agentBindFrame, Time.frameCount);
+		}
+		return current.IsCurrentLocalAgent();
+	}
+
+	private bool IsCurrentLocalAgent()
+	{
+		try
+		{
+			LocalPlayerAgent agent = Agent;
+			if ((Object)(object)agent == (Object)null || !((Agent)agent).IsLocallyOwned)
+			{
+				return false;
+			}
+			PlayerAgent local = PlayerManager.GetLocalPlayerAgent();
+			if ((Object)(object)local == (Object)null)
+			{
+				return false;
+			}
+			return ((Il2CppObjectBase)local).Pointer == ((Il2CppObjectBase)agent).Pointer;
+		}
+		catch (Exception)
+		{
+			return false;
+		}
+	}
+
+	private void TryRestoreIdentity()
+	{
+		bool isCurrentInstance = IsCurrentInstance();
+		bool hasValidCurrentInstance = HasValidCurrentInstance();
+		bool isCurrentLocalAgent = !isCurrentInstance && !hasValidCurrentInstance && IsCurrentLocalAgent();
+		if (DropPolicy.ShouldRestoreInstance(isCurrentInstance, hasValidCurrentInstance, isCurrentLocalAgent))
+		{
+			_instance = this;
+		}
+	}
+
+	private void OnDisable()
+	{
+		if (IsCurrentInstance())
+		{
+			_instance = null;
+			InterruptHolds();
+			return;
+		}
+		ResetContainer();
+		ResetPlace();
 	}
 
 	private void OnDestroy()
 	{
-		if ((Object)(object)_instance == (Object)(object)this)
+		if (IsCurrentInstance())
 		{
 			_instance = null;
+			HideAllFeedback();
+			VanillaInteractionGuard.ResetIntent();
 		}
-		HideAllFeedback();
 		ResetContainer();
 		ResetPlace();
-		VanillaInteractionGuard.ResetIntent();
+	}
+
+	private void OnApplicationFocus(bool hasFocus)
+	{
+		if (!hasFocus && IsCurrentInstance())
+		{
+			InterruptHolds();
+		}
 	}
 
 	private void Update()
 	{
+		if (!IsCurrentInstance())
+		{
+			TryRestoreIdentity();
+			if (!IsCurrentInstance())
+			{
+				return;
+			}
+		}
 		try
 		{
 			UpdateFrame();
@@ -136,24 +244,18 @@ public sealed class PlacementController : MonoBehaviour
 		//IL_0113: Unknown result type (might be due to invalid IL or missing references)
 		//IL_011d: Expected I4, but got Unknown
 		//IL_012b: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0143: Unknown result type (might be due to invalid IL or missing references)
+		//IL_0143: Expected I4, but got Unknown
 		//IL_014d: Expected I4, but got Unknown
-		//IL_015b: Unknown result type (might be due to invalid IL or missing references)
-		if ((Object)(object)_instance == (Object)null)
-		{
-			_instance = this;
-		}
+		//IL_015b: Expected I4, but got Unknown
 		LocalPlayerAgent agent = Agent;
-		if ((Object)(object)agent == (Object)null || !((Agent)agent).IsLocallyOwned || Time.deltaTime <= 0f)
+		bool contextActive = (Object)(object)agent != (Object)null && IsPlacementContextActive(agent);
+		if (!contextActive || Time.deltaTime <= 0f)
 		{
 			if (_containerArmed || _placeArmed)
 			{
-				Plugin.Diag($"hold reset: agent={(Object)(object)agent != (Object)null} owned={(Object)(object)agent != (Object)null && ((Agent)agent).IsLocallyOwned} deltaTime={Time.deltaTime:F4}");
+				Plugin.Diag($"hold reset: agent={(Object)(object)agent != (Object)null} owned={(Object)(object)agent != (Object)null && ((Agent)agent).IsLocallyOwned} context={contextActive} deltaTime={Time.deltaTime:F4}");
 			}
-			HideAllFeedback();
-			ResetContainer();
-			ResetPlace();
-			VanillaInteractionGuard.ResetIntent();
+			InterruptHolds();
 			return;
 		}
 		if (!_inputProbed)
@@ -181,6 +283,51 @@ public sealed class PlacementController : MonoBehaviour
 		}
 	}
 
+	private static bool IsPlacementContextActive(LocalPlayerAgent agent)
+	{
+		try
+		{
+			return DropPolicy.CanRunPlacement(
+				Application.isFocused,
+				FocusStateManager.CurrentState == eFocusState.FPS,
+				GameStateManager.CurrentStateName == eGameStateName.InLevel,
+				((Agent)agent).IsLocallyOwned,
+				((Agent)agent).Alive,
+				IsDowned(agent));
+		}
+		catch (Exception)
+		{
+			return false;
+		}
+	}
+
+	private static bool IsDowned(LocalPlayerAgent agent)
+	{
+		try
+		{
+			PlayerLocomotion locomotion = ((PlayerAgent)agent).Locomotion;
+			return (Object)(object)locomotion == (Object)null
+				|| locomotion.WasCollected
+				|| locomotion.m_currentStateEnum == PlayerLocomotion.PLOC_State.Downed;
+		}
+		catch (Exception)
+		{
+			return true;
+		}
+	}
+
+	private void InterruptHolds()
+	{
+		_containerAwaitRelease = DropPolicy.UpdateReleaseLatch(
+			_containerAwaitRelease, DropItemKeys.IsHeld(DropItemKeys.Container), interrupted: true);
+		_placeAwaitRelease = DropPolicy.UpdateReleaseLatch(
+			_placeAwaitRelease, DropItemKeys.IsHeld(DropItemKeys.Place), interrupted: true);
+		HideAllFeedback();
+		ResetContainer();
+		ResetPlace();
+		VanillaInteractionGuard.ResetIntent();
+	}
+
 	private void UpdateContainer(LocalPlayerAgent agent)
 	{
 		//IL_001f: Unknown result type (might be due to invalid IL or missing references)
@@ -193,6 +340,15 @@ public sealed class PlacementController : MonoBehaviour
 			_containerCooldown -= Time.deltaTime;
 		}
 		bool flag = DropItemKeys.IsHeld(DropItemKeys.Container);
+		if (_containerAwaitRelease)
+		{
+			_containerAwaitRelease = DropPolicy.UpdateReleaseLatch(_containerAwaitRelease, flag, interrupted: false);
+			if (_containerAwaitRelease)
+			{
+				HideAllFeedback();
+				return;
+			}
+		}
 		ItemEquippable item = (((Object)(object)((PlayerAgent)agent).Inventory == (Object)null) ? null : ((PlayerAgent)agent).Inventory.WieldedItem);
 		InventorySlot inventorySlot;
 		bool eligibleStoreItem = ItemDropper.TryGetInventorySlot(item, out inventorySlot) && ItemDropper.IsItemUsable(item);
@@ -218,7 +374,8 @@ public sealed class PlacementController : MonoBehaviour
 				CancelContainer();
 				return;
 			}
-			flag4 = true;
+			HideAllFeedback();
+			return;
 		}
 		if (flag4)
 		{
@@ -231,6 +388,7 @@ public sealed class PlacementController : MonoBehaviour
 				_containerArmed = true;
 				_containerConsumed = false;
 				_containerHeldSeconds = 0f;
+				_containerHoldIdentitySet = false;
 				DescribePress(agent, "E");
 			}
 			if (_containerCooldown > 0f || _containerConsumed)
@@ -245,8 +403,17 @@ public sealed class PlacementController : MonoBehaviour
 				Plugin.Diag("E hold cancelled: " + reason);
 				return;
 			}
+			int containerTargetId = ((Object)(object)slot.Marker != (Object)null) ? ((Object)slot.Marker).GetInstanceID() : 0;
+			int containerItemId = ((Object)(object)item != (Object)null) ? ((Object)item).GetInstanceID() : 0;
+			if (!_containerHoldIdentitySet || !DropPolicy.IsSameHoldIdentity(containerTargetId, containerItemId, _containerHeldTargetId, _containerHeldItemId))
+			{
+				_containerHoldIdentitySet = true;
+				_containerHeldTargetId = containerTargetId;
+				_containerHeldItemId = containerItemId;
+				_containerHeldSeconds = 0f;
+			}
 			float num = Mathf.Clamp(Plugin.ContainerHoldSeconds.Value, 0f, 3f);
-			_containerHeldSeconds += Time.deltaTime;
+			_containerHeldSeconds = DropPolicy.NextHeldSeconds(_containerHeldSeconds, Time.deltaTime, flag, flag2);
 			float fraction = DropPolicy.ProgressFraction(_containerHeldSeconds, num);
 			DropPreview.Show(item, anchor.position, anchor.rotation);
 			if (flag)
@@ -306,6 +473,15 @@ public sealed class PlacementController : MonoBehaviour
 			return;
 		}
 		bool flag = DropItemKeys.IsHeld(DropItemKeys.Place);
+		if (_placeAwaitRelease)
+		{
+			_placeAwaitRelease = DropPolicy.UpdateReleaseLatch(_placeAwaitRelease, flag, interrupted: false);
+			if (_placeAwaitRelease)
+			{
+				HidePlacementFeedback();
+				return;
+			}
+		}
 		if (DropPolicy.ShouldWaitForRelease(_placeArmed, _placeConsumed, flag))
 		{
 			return;
@@ -330,7 +506,8 @@ public sealed class PlacementController : MonoBehaviour
 				CancelPlace();
 				return;
 			}
-			flag = true;
+			HidePlacementFeedback();
+			return;
 		}
 		if (!flag)
 		{
@@ -341,18 +518,27 @@ public sealed class PlacementController : MonoBehaviour
 			_placeArmed = true;
 			_placeConsumed = false;
 			_placeHeldSeconds = 0f;
+			_placeHoldIdentitySet = false;
 			DescribePress(agent, "G");
 		}
 		ItemEquippable item2 = (((Object)(object)((PlayerAgent)agent).Inventory == (Object)null) ? null : ((PlayerAgent)agent).Inventory.WieldedItem);
-		if (!TryGetSurfaceTarget(agent, item2, out var position, out var rotation, out var reason))
+		if (!TryGetSurfaceTarget(agent, item2, out var position, out var rotation, out var surfaceId, out var reason))
 		{
 			_placeConsumed = true;
 			HidePlacementFeedback();
 			Plugin.Diag("G hold cancelled: " + reason);
 			return;
 		}
+		int placeItemId = ((Object)(object)item2 != (Object)null) ? ((Object)item2).GetInstanceID() : 0;
+		if (!_placeHoldIdentitySet || !DropPolicy.IsSameHoldIdentity(surfaceId, placeItemId, _placeTargetId, _placeHeldItemId))
+		{
+			_placeHoldIdentitySet = true;
+			_placeTargetId = surfaceId;
+			_placeHeldItemId = placeItemId;
+			_placeHeldSeconds = 0f;
+		}
 		float num = Mathf.Clamp(Plugin.PlaceHoldSeconds.Value, 0.05f, 3f);
-		_placeHeldSeconds += Time.deltaTime;
+		_placeHeldSeconds = DropPolicy.NextHeldSeconds(_placeHeldSeconds, Time.deltaTime, flag, true);
 		float fraction = DropPolicy.ProgressFraction(_placeHeldSeconds, num);
 		DropPreview.Show(item2, position, rotation);
 		InteractionPrompt.Show(ItemName(item2), PlaceBindingName(), fraction);
@@ -456,7 +642,7 @@ public sealed class PlacementController : MonoBehaviour
 		return true;
 	}
 
-	private static bool TryGetSurfaceTarget(LocalPlayerAgent agent, ItemEquippable item, out Vector3 position, out Quaternion rotation, out string reason)
+	private static bool TryGetSurfaceTarget(LocalPlayerAgent agent, ItemEquippable item, out Vector3 position, out Quaternion rotation, out int surfaceId, out string reason)
 	{
 		//IL_0001: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0006: Unknown result type (might be due to invalid IL or missing references)
@@ -521,6 +707,7 @@ public sealed class PlacementController : MonoBehaviour
 		//IL_035c: Unknown result type (might be due to invalid IL or missing references)
 		position = Vector3.zero;
 		rotation = Quaternion.identity;
+		surfaceId = 0;
 		if ((Object)(object)agent == (Object)null || (Object)(object)((PlayerAgent)agent).FPSCamera == (Object)null)
 		{
 			reason = "no camera";
@@ -550,6 +737,7 @@ public sealed class PlacementController : MonoBehaviour
 			reason = "no surface in reach (probe=" + SurfaceProbe.LastSource + ")";
 			return false;
 		}
+		surfaceId = ((Object)(object)val.collider).GetInstanceID();
 		Vector3 val2 = val.normal;
 		Vector3 normalized = val2.normalized;
 		if (!DropPolicy.IsValidSurfaceNormal(normalized.x, normalized.y, normalized.z))
@@ -779,6 +967,9 @@ public sealed class PlacementController : MonoBehaviour
 		_containerConsumed = false;
 		_containerHeldSeconds = 0f;
 		_containerReleaseSeconds = 0f;
+		_containerHoldIdentitySet = false;
+		_containerHeldTargetId = 0;
+		_containerHeldItemId = 0;
 	}
 
 	private void ResetPlace()
@@ -787,5 +978,8 @@ public sealed class PlacementController : MonoBehaviour
 		_placeConsumed = false;
 		_placeHeldSeconds = 0f;
 		_placeReleaseSeconds = 0f;
+		_placeHoldIdentitySet = false;
+		_placeTargetId = 0;
+		_placeHeldItemId = 0;
 	}
 }

@@ -47,9 +47,12 @@ namespace HawCore
         public const int Minor = 1;
         // Optional kill-sync capability advertised in HELLO minors without changing the 1/1 baseline.
         public const int KillOptionalMinor = 2;
+        // Optional cumulative team-score snapshot capability; only Ready peers that negotiated it receive rows.
+        public const int ScoreOptionalMinor = 3;
         public const string HawCoreNamespace = "hawcore";
         public const string CombatPanelNamespace = "combatpanel";
         public static bool SupportsHostKills(int negotiatedMinor) => negotiatedMinor >= KillOptionalMinor;
+        public static bool SupportsTeamScore(int negotiatedMinor) => negotiatedMinor >= ScoreOptionalMinor;
 
         public static bool IsKnownNamespace(string? ns) =>
             string.Equals(ns, HawCoreNamespace, StringComparison.OrdinalIgnoreCase) ||

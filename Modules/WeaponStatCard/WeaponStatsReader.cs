@@ -104,7 +104,7 @@ internal static class WeaponStatsReader
                 (!shotgun && (bullet || sentry) && archetype.ShotgunBulletCount == 0 ? 1 : 0);
             var fire = archetype.FireMode;
             bool burst = fire is eWeaponFireMode.Burst or eWeaponFireMode.SentryGunBurst;
-            bool knownTrigger = fire is eWeaponFireMode.Semi or eWeaponFireMode.Auto or eWeaponFireMode.Burst
+            bool knownTrigger = fire is eWeaponFireMode.Semi or eWeaponFireMode.Auto or eWeaponFireMode.Burst or eWeaponFireMode.SemiBurst
                 or eWeaponFireMode.SentryGunSemi or eWeaponFireMode.SentryGunAuto or eWeaponFireMode.SentryGunBurst
                 or eWeaponFireMode.SentryGunShotgunSemi;
             int group = burst ? archetype.BurstShotCount : knownTrigger ? 1 : 0;
@@ -127,41 +127,54 @@ internal static class WeaponStatsReader
             // and audited static source are required for its 512 cap and replacement model.
             var timing=WeaponStats.ResolveTiming(archetype.ShotDelay,ewc.Present,ewc.HasCustomData,
                 ewc.ProvenTimerModel,burst,archetype.SpecialChargetupTime,archetype.SpecialCooldownTime);
+            double timerScale=timing.TimerScale;
+            double burstDelay=WeaponStats.Nonnegative(archetype.BurstDelay)?archetype.BurstDelay*timerScale:archetype.BurstDelay;
+            double cooldownDelay=WeaponStats.Nonnegative(archetype.SpecialCooldownTime)?archetype.SpecialCooldownTime*timerScale:archetype.SpecialCooldownTime;
+            bool semiBurst=fire==eWeaponFireMode.SemiBurst;
             Add(fields,"计时模型",ewc.ProvenTimerModel?"EWC 4.15.9 静态定义":ewc.HasCustomData?"EWC 未核实":burst?"原生连发未核实":"原生普通静态模型",
                 "有活动定义且源版确定才使用EWC计时；最终实装射速仍受帧率/状态影响","来源");
-            // Proven steady charge models only; every other charge/cooldown/burst timing stays Unknown.
-            // Native PostFireCheck (group end / every Semi shot) writes m_nextBurstTimer (+0x3c):
-            // HasCooldown ? now+K : now+max(S,B). The +0x3c charge gate precedes chargeup C,
-            // and +0x38 = now+S gates the shot, so cycle = (k-1)*S + max(S, (K>0?K:max(S,B)) + C).
-            // Admitted only for native Semi/Burst with no active EWC timer override, no clamped
-            // cadence, no irrelevant SemiBurst timeout, and a positive interval or positive Semi K.
-            bool nativeGateTiming = !ewc.HasCustomData && ewc.Safe
-                && (timing.Known || archetype.ShotDelay == 0) && timing.Delay == archetype.ShotDelay
-                && !sentry && !shotgun && fire is eWeaponFireMode.Semi or eWeaponFireMode.Burst
-                && (burst || archetype.SpecialSemiBurstCountTimeout == 0)
-                && (!burst && archetype.BurstDelay == 0 || burst && group > 1 && archetype.ShotDelay > 0)
-                && WeaponStats.Nonnegative(archetype.ShotDelay) && WeaponStats.Nonnegative(archetype.BurstDelay)
-                && WeaponStats.Nonnegative(archetype.SpecialCooldownTime) && WeaponStats.Nonnegative(archetype.SpecialChargetupTime)
-                && (archetype.ShotDelay > 0 || fire == eWeaponFireMode.Semi && archetype.SpecialCooldownTime > 0);
-            bool safeTiming = ewc.Safe && timing.Known && timing.Delay == archetype.ShotDelay
-                && archetype.SpecialCooldownTime == 0 && archetype.BurstDelay == 0;
-            WeaponChargeMode chargeMode = nativeGateTiming ? WeaponChargeMode.AfterGate
-                : archetype.SpecialChargetupTime == 0 ? WeaponChargeMode.None
-                : !safeTiming ? WeaponChargeMode.Unknown
-                : fire == eWeaponFireMode.Auto && !sentry ? WeaponChargeMode.FirstHoldSteady
-                : fire == eWeaponFireMode.Semi && !sentry && ewc.HasCustomData && ewc.ProvenTimerModel && ewc.NeutralOnly
-                  && archetype.SpecialChargetupTime <= archetype.ShotDelay ? WeaponChargeMode.Serial
-                : WeaponChargeMode.Unknown;
+            // Generic steady timing: S=ShotDelay, B=BurstDelay, K=Cooldown, C=Charge,
+            // G=K>0?K:max(S,B). Native and proven-safe EWC Semi use max(S,G+C); Burst uses
+            // (n-1)*S+max(S,G+C); Auto continuous hold uses S alone (startup charge and
+            // post-release K/B are not per-shot). Native SemiBurst (never active EWC): K=0 uses
+            // max(S,B)+C per shot; K>0 uses d=max(S,C), tail=max(S,K+C), timeout/n averaging.
+            // EWC clamps interval to [1/512,1000] and scales B/K by its clamp ratio; clamped or
+            // unverified forms stay fail-closed without fabricated DPS/RPM.
+            bool timingUsable=(timing.Known||archetype.ShotDelay==0)&&timing.Delay==archetype.ShotDelay;
+            // SemiBurst timeout is irrelevant to Semi/Burst timing; SemiBurst validates its own
+            // timeout inside Evaluate, so it must not gate the Semi/Burst admission here.
+            bool nonNegTiming=WeaponStats.Nonnegative(archetype.ShotDelay)&&WeaponStats.Nonnegative(archetype.BurstDelay)
+                &&WeaponStats.Nonnegative(archetype.SpecialCooldownTime)&&WeaponStats.Nonnegative(archetype.SpecialChargetupTime);
+            bool positiveTrigger=archetype.ShotDelay>0||burstDelay>0||cooldownDelay>0;
+            bool burstGroupValid=!burst||(group>=1&&(group==1||archetype.ShotDelay>0));
+            bool semiBurstValid=!semiBurst||(!ewc.HasCustomData&&archetype.BurstShotCount>=0);
+            bool afterGateTiming=ewc.Safe&&timingUsable&&nonNegTiming&&positiveTrigger&&burstGroupValid&&semiBurstValid
+                &&!sentry&&(fire is eWeaponFireMode.Semi or eWeaponFireMode.Burst or eWeaponFireMode.SemiBurst);
+            bool autoHoldTiming=ewc.Safe&&!sentry&&fire==eWeaponFireMode.Auto
+                &&timing.Known&&timing.Delay==archetype.ShotDelay&&WeaponStats.Positive(archetype.ShotDelay)
+                &&nonNegTiming;
+            WeaponChargeMode chargeMode=afterGateTiming?(semiBurst?WeaponChargeMode.SemiBurst:WeaponChargeMode.AfterGate)
+                :autoHoldTiming?WeaponChargeMode.FirstHoldSteady
+                :semiBurst?WeaponChargeMode.Unknown
+                :archetype.SpecialChargetupTime==0?WeaponChargeMode.None
+                :WeaponChargeMode.Unknown;
             // A sentry has no clip: only evaluate one hypothetical cycle for displayed base rate/trigger, never rank or show clip damage.
             int modelMagazine=sentry ? group : archetype.DefaultClipSize;
             var input = new WeaponMetricInput(archetype.Damage,pellets,modelMagazine,group,
-                timing.Delay,burst ? archetype.BurstDelay : 0,archetype.SpecialCooldownTime,
-                archetype.SpecialChargetupTime,chargeMode,
+                timing.Delay,burstDelay,cooldownDelay,archetype.SpecialChargetupTime,chargeMode,
                 group==1 ? WeaponTailMode.Partial : WeaponTailMode.Unknown,
                 archetype.PrecisionDamageMulti,cost,cap,refill,
-                safeMetrics && ranged, safeMetrics && ranged && (timing.Known || nativeGateTiming),
-                safeMetrics && ranged && knownTrigger, safeMetrics && ranged,timing.CooldownMode);
+                safeMetrics && ranged, safeMetrics && (timing.Known || afterGateTiming || autoHoldTiming),
+                safeMetrics && ranged && knownTrigger, safeMetrics && ranged, timing.CooldownMode,
+                semiBurst ? archetype.BurstShotCount : 0, semiBurst ? archetype.SpecialSemiBurstCountTimeout : 0);
             var r = WeaponStats.Evaluate(input);
+            WeaponCardExtra? extra=null;
+            if(ranged&&safeMetrics)
+            {
+                var falloff=WeaponStats.Falloff(archetype.DamageFalloff.x,archetype.DamageFalloff.y,BulletWeapon.s_falloffMin);
+                extra=WeaponStats.Extra(r,archetype.PrecisionDamageMulti,archetype.StaggerDamageMulti,
+                    archetype.DefaultReloadTime,falloff,!ewc.ReloadUncertain);
+            }
             unratedReason = r.Metrics.All(m => m.HasValue) ? null
                 : !identityComparable ? "Identity"
                 : !sourceAgreement ? "Source"
@@ -184,7 +197,7 @@ internal static class WeaponStatsReader
                 Num(fields,"标准射速",r.NominalRpm,"RPM","同普通DPS静态周期模型；未知计时不推断","射击与伤害");
             else
                 Num(fields,"基础射速（非实际）",WeaponCardPresentation.ReferenceBaseRate(sourceAgreement,fire==eWeaponFireMode.Burst,archetype.ShotDelay,archetype.BurstDelay),"RPM","TheArchive static base rate; excludes charge/cooldown/live cadence; unranked","射击与伤害");
-            Num(fields,"连发组",(burst||fire==eWeaponFireMode.SemiBurst) && archetype.BurstShotCount>0 ? archetype.BurstShotCount : null,"发","Archetype.BurstShotCount；SemiBurst未证实","射击与伤害");
+            Num(fields,"连发组",(burst||fire==eWeaponFireMode.SemiBurst) && archetype.BurstShotCount>0 ? archetype.BurstShotCount : null,"发","Archetype.BurstShotCount；SemiBurst 组内累计发数","射击与伤害");
             Num(fields,"射击间隔",archetype.ShotDelay,"s","Archetype.ShotDelay","射击与伤害");
             Num(fields,"连发间隔",archetype.BurstDelay,"s","Archetype.BurstDelay","射击与伤害");
             if (archetype.SpecialChargetupTime > 0)
@@ -235,7 +248,7 @@ internal static class WeaponStatsReader
             if (!identityComparable) Add(fields,"评级身份","N/A","无法证明皮肤/配件玩法等价，保留独立置顶，排除综合评级","来源");
             Add(fields,"评级口径",ranged&&safeMetrics?"静态名义比较（非实测）":"未核验，不参与评级",
                 "主/副各自同单位：稳态周期普通/弱点DPS、满弹全携带非弱点总伤、20%补给效率、单次扳机总伤；无换弹；已知EWC正常计时同口径，帧率/动态/不确定机制不冒充实测","来源");
-            return Make(ranged && safeMetrics ? StaticModel : UnknownModel,r.Metrics);
+            return Make(ranged && safeMetrics ? StaticModel : UnknownModel,r.Metrics,extra:extra);
         }
         catch
         {
@@ -243,9 +256,9 @@ internal static class WeaponStatsReader
             return Missing();
         }
 
-        WeaponStatCardData Make(string model,double?[] values,string? reason = null) =>
+        WeaponStatCardData Make(string model,double?[] values,string? reason = null,WeaponCardExtra? extra = null) =>
             new(slot,stable,gameplay,name,model,values,fields,legacy,ResolveName(categoryBlock,archetypeBlock,itemBlock,modeId,slot,name,rowName))
-            { ArchetypeId = archetypeId, UnratedReason = reason ?? unratedReason };
+            { ArchetypeId = archetypeId, UnratedReason = reason ?? unratedReason, Extra = extra };
         WeaponStatCardData Missing()
         {
             Add(fields,"装备数据","N/A","当前档位未能核实；不会装配装备或生成实例","来源");
@@ -429,7 +442,22 @@ internal static class WeaponStatsReader
     private static string Vec(double x,double y,double z) =>
         double.IsFinite(x)&&double.IsFinite(y)&&double.IsFinite(z)?$"{x.ToString("0.##",Invariant)} / {y.ToString("0.##",Invariant)} / {z.ToString("0.##",Invariant)}":"N/A";
 
-    private readonly record struct EwcInfo(bool Present,bool HasCustomData,bool ProvenTimerModel,bool Safe,string Label,bool NeutralOnly = false);
+    private readonly record struct EwcInfo(bool Present,bool HasCustomData,bool ProvenTimerModel,bool Safe,string Label,bool NeutralOnly = false,bool ReloadUncertain = false);
+
+    // EWC ReloadMod stacks only through its trigger. Triggerless/non-Init triggers leave the
+    // untriggered baseline at DefaultReloadTime (TOA #80 Kill), while Init is permanently active
+    // and changes a WSC8 dimension without a proven value, so reload stays unknown.
+    private static bool EwcInitActive(object p)
+    {
+        var trigger=p.GetType().GetProperty("Trigger")?.GetValue(p);
+        if(trigger==null) return false;
+        var activate=trigger.GetType().GetProperty("Activate")?.GetValue(trigger);
+        var triggers=activate?.GetType().GetProperty("Triggers")?.GetValue(activate) as IEnumerable;
+        if(triggers==null) return true;
+        foreach(var item in triggers)
+            if(item?.GetType().GetProperty("Name")?.GetValue(item)?.ToString()=="Init") return true;
+        return false;
+    }
 
     // Semantic classes of the installed EWC 4.15.9 property types (verified from the decompiled
     // assembly; WeaponPropertyConverter resolves legacy "DamageMod"/"DamageModPerTarget" names to
@@ -448,7 +476,7 @@ internal static class WeaponStatsReader
         "EWC.CustomWeapon.Properties.Traits.HitmarkerCooldown", // hitmarker UI only
         "EWC.CustomWeapon.Properties.Traits.EMPImmunity",       // EMP immunity only
         "EWC.CustomWeapon.Properties.Effects.RecoilMod",        // recoil only
-        "EWC.CustomWeapon.Properties.Effects.ReloadMod",        // reload time only (not in the five axes)
+        "EWC.CustomWeapon.Properties.Effects.ReloadMod",        // reload time only (not in the native five axes; WSC8 reload checks Init activation)
         "EWC.CustomWeapon.Properties.Effects.SpreadMod"         // spread only
     };
     // Conditional shot-stat modifiers: the baseline keeps the archetype's first-target value;
@@ -628,17 +656,19 @@ internal static class WeaponStatsReader
             var values=list.GetType().GetField("Values")?.GetValue(list) as IEnumerable;
             if(values==null) return new(true,true,false,false,"EWC 属性列表未核实");
             var names=new List<string>();
-            bool safe=true, neutralOnly=true;
+            bool safe=true, neutralOnly=true, reloadUncertain=false;
             foreach(var p in values)
             {
                 if(p==null){safe=false;neutralOnly=false;names.Add("空属性");continue;}
-                if(!EwcNeutral.Contains(p.GetType().FullName??"")) neutralOnly=false;
+                string full=p.GetType().FullName??"";
+                if(!EwcNeutral.Contains(full)) neutralOnly=false;
+                if(full=="EWC.CustomWeapon.Properties.Effects.ReloadMod"&&EwcInitActive(p)) reloadUncertain=true;
                 if(!ClassifyEwc(p,out string detail)) safe=false;
                 names.Add(detail);
             }
             safe=safe&&sourceKnown;
             return new(true,true,safe&&!melee,safe,(names.Count==0?"EWC 空定义":string.Join(", ",names))+
-                (safe?"（已核源版静态基准）":"（动态/源版未核实，不评分）"),neutralOnly);
+                (safe?"（已核源版静态基准）":"（动态/源版未核实，不评分）"),neutralOnly,reloadUncertain);
         }
         catch { return new(true,false,false,false,"EWC 活动状态不可核实"); }
     }

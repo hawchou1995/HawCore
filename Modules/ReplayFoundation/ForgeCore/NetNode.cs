@@ -595,7 +595,7 @@ internal sealed class NetNode
 		}
 		foreach (ulong player in _gone)
 		{
-			_log.Error("core-player-silent", "Player " + player + " answered none of ForgeCore's greetings: ForgeCore is missing there or is a build that does not speak this handshake. No Forge mod talks to that player.");
+			_log.Error("core-player-silent", "Player " + player + " did not answer any of the optional greetings on GTFO-API's built-in spectator channel NativeSpectator/hello (" + (GreetingRetries + 1) + " greetings over " + Log.Num((GreetingRetries + 1) * AnswerSeconds) + " s); that teammate's data exchange on this channel is temporarily unavailable.");
 			foreach (NetChannel channel in _channels)
 			{
 				Guard(channel, delegate(NetChannel c)

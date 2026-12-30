@@ -21,6 +21,8 @@ internal static class FieldTerminalTheme
                 rows[i]=Paint(Quiet,$"<size=86%>{(r[0]=='收'?"RX":"TX")}  {r[0]}</size>")+"   "+
                     Paint(known?Ink:Quiet,known?"<b>"+value+"</b>":value);
             }
+            else if(i==2 && (r.StartsWith("单程估算",StringComparison.Ordinal)||r.StartsWith("探针单程估算",StringComparison.Ordinal)))
+                rows[i]=r.Contains("未知") ? Paint(Quiet,$"<size=90%>{r}</size>") : Paint(Ink,"<b>"+r+"</b>");
             else if(bot || r.StartsWith("采样",StringComparison.Ordinal) || r.Contains("--") || i>=3)
                 rows[i]=Paint(Quiet,"<size=90%>"+r+"</size>");
             else rows[i]=Paint(Ink,r);

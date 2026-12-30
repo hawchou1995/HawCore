@@ -2,6 +2,7 @@ using System;
 using BepInEx.Core.Logging.Interpolation;
 using BepInEx.Logging;
 using Localization;
+using TenCC.Utils;
 using TMPro;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -53,8 +54,12 @@ internal static class InteractionPrompt
 			{
 				ReportUnreadableText();
 			}
-			interactionLayer.SetTimer(Mathf.Clamp01(fraction));
+			// set_InteractPromptVisible(true) toggles the object on and zeroes the timer fill; the timer
+			// child and fill must be written after the prompt is shown or the first frame is cleared.
 			interactionLayer.InteractPromptVisible = true;
+			interactionLayer.TimerVisible = true;
+			Ownership.MarkTimerWritten();
+			interactionLayer.SetTimer(Mathf.Clamp01(fraction));
 		}
 		catch (Exception exception)
 		{
@@ -98,16 +103,40 @@ internal static class InteractionPrompt
 				return;
 			}
 			string ownedText = Ownership.OwnedText;
+			bool timerOwned = Ownership.TimerOwned;
 			string promptVisibleBefore = ReadFlag(() => layer.InteractPromptVisible);
 			string timerVisibleBefore = ReadFlag(() => layer.TimerVisible);
-			layer.InteractPromptVisible = false;
-			layer.SetInteractPrompt(string.Empty, string.Empty, (ePUIMessageStyle)0);
+			Exception failure = null;
+			TryCleanupStep(() => { if (timerOwned) layer.SetTimer(0f); }, ref failure);
+			TryCleanupStep(() => { if (timerOwned) layer.TimerVisible = false; }, ref failure);
+			TryCleanupStep(() => layer.InteractPromptVisible = false, ref failure);
+			TryCleanupStep(() => layer.SetInteractPrompt(string.Empty, string.Empty, (ePUIMessageStyle)0), ref failure);
 			ReportCleared(layer, ownedText, relaxedOwnWrite, relaxedOwnReveal, promptVisibleBefore, timerVisibleBefore);
+			if (failure != null)
+			{
+				RetryCleanup(failure.Message);
+				return;
+			}
 			Ownership.Release();
 		}
 		catch (Exception ex)
 		{
 			RetryCleanup(ex.Message);
+		}
+	}
+
+	private static void TryCleanupStep(Action step, ref Exception failure)
+	{
+		try
+		{
+			step();
+		}
+		catch (Exception ex)
+		{
+			if (failure == null)
+			{
+				failure = ex;
+			}
 		}
 	}
 
@@ -187,8 +216,48 @@ internal static class InteractionPrompt
 		if (layer != null && !((Object)(object)layer.m_interactPrompt == (Object)null))
 		{
 			PUI_InteractionPrompt interactPrompt = layer.m_interactPrompt;
-			charBuffer = ((interactPrompt.m_charBuffer == null) ? null : ((object)interactPrompt.m_charBuffer).ToString());
+			charBuffer = ReadCharBuffer(interactPrompt.m_charBuffer);
 			headerText = (((Object)(object)interactPrompt.m_headerText == (Object)null) ? null : ((TMP_Text)interactPrompt.m_headerText).text);
+		}
+	}
+
+	private static string ReadCharBuffer(CharBuffer buffer)
+	{
+		if (buffer == null)
+		{
+			return null;
+		}
+		try
+		{
+			var chars = buffer.m_chars;
+			int length = buffer.m_length;
+			if (chars != null && length > 0)
+			{
+				int count = Math.Min(length, chars.Length);
+				char[] array = new char[count];
+				for (int i = 0; i < count; i++)
+				{
+					array[i] = chars[i];
+				}
+				return new string(array);
+			}
+			if (chars != null)
+			{
+				return string.Empty;
+			}
+		}
+		catch (Exception)
+		{
+			// fall through to ToString below
+		}
+		try
+		{
+			string text = buffer.ToString();
+			return DropPolicy.IsPromptTypeName(text) ? null : text;
+		}
+		catch (Exception)
+		{
+			return null;
 		}
 	}
 

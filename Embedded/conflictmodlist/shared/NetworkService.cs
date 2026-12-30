@@ -32,6 +32,9 @@ internal interface INetworkIO
     NetworkRoster Roster();
     (int Route, int Estimate) Inspect(ulong peer, bool compatible); // active legacy route for cooperating clients; otherwise cached game Ping only
     int RouteEstimate(ulong peer); // local SDR prediction, not an edge or wire report
+    // Optional soft link to the currently loaded GTFONetOverhaul: that same teammate's smoothed round-trip.
+    // -1 when the module is absent, the peer is not modded/current, or the value is stale/invalid.
+    int OverhaulRtt(ulong peer);
     // Cumulative game payload bytes. Source == None means the counter cannot see the game transport
     // at all, so its numbers must never be presented as a measured zero.
     NetworkTotal PayloadTotals();
@@ -58,6 +61,8 @@ internal sealed class NetworkService
         internal double GapsAt;
         internal int SteamRouteMs = -1;
         internal int PreviousNative = -1;
+        internal int OverhaulMs = -1;
+        internal double OverhaulAt = double.NegativeInfinity;
     }
     private readonly INetworkIO io;
     private readonly Dictionary<ulong,Peer> peers = new();
@@ -114,6 +119,10 @@ internal sealed class NetworkService
                 bool compatible = p.Report != null && now <= p.Expires;
                 var (route, estimate) = io.Inspect(id,compatible);
                 p.SteamRouteMs = io.RouteEstimate(id);
+                int overhaul = -1;
+                try { overhaul = io.OverhaulRtt(id); } catch { }
+                p.OverhaulMs = overhaul is > 0 and <= 10000 ? overhaul : -1;
+                p.OverhaulAt = now;
                 p.Link.Route(route);
                 if (route is 1 or 2 && p.Report != null && now <= p.Expires)
                 {
@@ -205,6 +214,8 @@ internal sealed class NetworkService
 
     private static string Ms(int n) => n < 0 ? "未知" : $"{n} ms";
     private static string Pct(int n) => n < 0 ? "未知" : Num(n/10.0,"0.#")+"%";
+    private const double OverhaulCacheTtl = 10; // GNO treats LastSeen older than 10 s as stale
+    private static string HalfMs(int total) => (total / 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + (total % 2 == 0 ? "" : ".5");
     private static string RoundTrip(NetworkEdge e) => e.Route == 0 || e.Rtt < 0 ? "往返 未知" : e.Route is 1 or 2
         ? $"往返上限 {e.Rtt+1} ms" // polling adds delay; +1 covers rounding the echoed hold and the residual
         : $"往返估值 {Ms(e.Rtt)}";
@@ -283,7 +294,7 @@ internal sealed class NetworkService
             lines.Add($"→ {Name(id)}（{path}） {RoundTrip(e)}");
             if (probe || e.Route == 5) lines.Add($"{(probe ? "应用波动" : "抖动")} {(e.Jitter < 0 ? "待采样" : Ms(e.Jitter))}　缺收 {Pct(e.Rx)} / 缺发 {Pct(e.Tx)}");
         }
-        lines.Add("探针往返显示上限，应用波动包含轮询；探针缺号不等于游戏丢包。");
+        lines.Add("探针往返显示上限，应用波动包含轮询；探针缺号不等于游戏丢包。单程估算按上下行近似对称取往返一半（GNO 为同队友平滑往返，探针为近 15 秒最低有效往返上限）。");
         return lines.ToArray();
     }
 
@@ -296,7 +307,7 @@ internal sealed class NetworkService
         if (bot) return "BOT · 网络\n无独立网络连接";
         var lines = new List<string>();
         bool own = local || (id != 0 && id == scope.Self);
-        string loss(NetworkEdge e) => e.Rx < 0 && e.Tx < 0 ? "缺收/缺发 未知" : $"缺收 {Pct(e.Rx)}　缺发 {Pct(e.Tx)}";
+        string loss(NetworkEdge e) => e.Rx < 0 && e.Tx < 0 ? "探针缺号 未知" : $"探针缺收 {Pct(e.Rx)}　缺发 {Pct(e.Tx)}";
         // One row per direction: a real sub-KiB/s rate keeps its own B/s unit instead of rounding to a
         // measured 0, and neither row grows past the compact width.
         string flow(int n) => n < 0 ? "未知" : n == 0 ? "0 KiB/s" : n < 1024 ? $"{n} B/s" : $"{Num(n/1024.0, n < 1_048_576 ? "0.#" : "0")} KiB/s";
@@ -321,19 +332,35 @@ internal sealed class NetworkService
         if (!fresh) { lines.Add("大厅名单未就绪"); lines.Add("无链路测量"); lines.Add(routeLabel+"未知"); return Join(lines); }
         if (!peers.TryGetValue(id, out var peer)) { lines.Add("网络名单未确认"); lines.Add("无链路数据"); lines.Add(routeLabel+"未知"); return Join(lines); }
         var edge = LocalEdge(peer);
+        int overhaulMs = peer.OverhaulMs is > 0 and <= 10000 && now - peer.OverhaulAt is >= 0 and <= OverhaulCacheTtl ? peer.OverhaulMs : -1;
+        int probeMin = edge.Route is 1 or 2 ? peer.Link.MinRtt(now, NetworkWire.Ttl) : -1;
         lines.Add(edge.Route switch
         {
             1 => "本机: 直连探针", 2 => "本机: 中继探针", 3 => "直连探针·缓存时间未知",
             4 => "中继探针·缓存时间未知", 5 => "本机: 消息会话", 6 => "游戏缓存·采样时间未知", _ => "本机: 未测得",
         });
-        lines.Add(RoundTrip(edge));
+        if (overhaulMs > 0)
+        {
+            lines.Add($"单程估算 {HalfMs(overhaulMs)} ms");
+            lines.Add($"队友往返 {overhaulMs} ms · GNO");
+        }
+        else if (probeMin >= 0)
+        {
+            lines.Add($"探针单程估算 {HalfMs(probeMin + 1)} ms");
+            lines.Add(RoundTrip(edge));
+        }
+        else
+        {
+            lines.Add("单程估算 未知");
+            lines.Add(RoundTrip(edge));
+        }
         lines.Add(routeLabel + Ms(peer.SteamRouteMs is >= 0 and <= 10000 ? peer.SteamRouteMs : -1));
         if (edge.Route is >= 1 and <= 5)
         {
-            lines.Add(edge.Jitter < 0 ? "波动 待采样" : $"波动 {Ms(edge.Jitter)}");
-            lines.Add(loss(edge)); // Probe gaps can be known before the first usable RTT echo.
+            lines.Add(edge.Jitter < 0 ? "探针波动 待采样" : $"探针波动 {Ms(edge.Jitter)}");
+            lines.Add(loss(edge)); // Probe gaps are probe sequence gaps, not GNO loss.
         }
-        else lines.Add("波动/探针缺号 未知");
+        else lines.Add("探针波动/缺号 未知");
         string note = ProbeNote(peer,edge);
         if (note.Length > 0) lines.Add(note);
         return Join(lines);

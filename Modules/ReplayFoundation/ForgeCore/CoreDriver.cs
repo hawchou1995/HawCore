@@ -16,7 +16,7 @@ internal sealed class CoreDriver : MonoBehaviour
 
 	private void Update()
 	{
-		bool landing = GameEventSources.State == eGameStateName.StopElevatorRide;
+		bool landing = LandingTiming.Track(GameEventSources.State);
 		using (LandingTiming.Begin(landing, "frame-stamp"))
 			Frame.Stamp();
 		using (LandingTiming.Begin(landing, "start-playing"))

@@ -14,11 +14,15 @@ internal sealed class PromptOwnership
 
 	private string _ownedText;
 
+	private bool _timerOwned;
+
 	internal bool Holding => _holding;
 
 	internal int ClearAttempts => _clearAttempts;
 
 	internal string OwnedText => _ownedText;
+
+	internal bool TimerOwned => _timerOwned;
 
 	internal void Claim(string ownedText)
 	{
@@ -27,11 +31,17 @@ internal sealed class PromptOwnership
 		_lastAttemptFrame = int.MinValue;
 		_ownedText = ownedText;
 		_writtenFrame = -1;
+		_timerOwned = false;
 	}
 
 	internal void MarkWritten(int frame)
 	{
 		_writtenFrame = frame;
+	}
+
+	internal void MarkTimerWritten()
+	{
+		_timerOwned = true;
 	}
 
 	internal bool ShouldPump(int frame)
@@ -55,17 +65,23 @@ internal sealed class PromptOwnership
 		{
 			return PromptCleanupAction.Clear;
 		}
+		if (DropPolicy.IsPromptBufferReadable(currentBuffer))
+		{
+			if (DropPolicy.IsOwnPromptReveal(_ownedText, currentBuffer))
+			{
+				relaxedOwnReveal = true;
+				return PromptCleanupAction.Clear;
+			}
+			return PromptCleanupAction.Relinquish;
+		}
 		if (DropPolicy.IsOwnPromptReveal(_ownedText, currentBuffer) || DropPolicy.IsOwnPromptReveal(_ownedText, currentHeader))
 		{
 			relaxedOwnReveal = true;
 			return PromptCleanupAction.Clear;
 		}
-		if (_writtenFrame != frame)
-		{
-			return PromptCleanupAction.Relinquish;
-		}
-		relaxedOwnWrite = true;
-		return PromptCleanupAction.Clear;
+		// A different text is another writer (vanilla or another mod), including one that wrote later in
+		// the same frame; never clobber it just because this mod also wrote earlier in that frame.
+		return PromptCleanupAction.Relinquish;
 	}
 
 	internal void Release()
@@ -75,6 +91,7 @@ internal sealed class PromptOwnership
 		_lastAttemptFrame = int.MinValue;
 		_ownedText = null;
 		_writtenFrame = -1;
+		_timerOwned = false;
 	}
 
 	internal bool OnCleanupFailed(int frame)

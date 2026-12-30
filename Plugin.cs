@@ -4,6 +4,7 @@ using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using UnityEngine;
+using HawChow.GTFOCombatPanel;
 
 namespace HawCore;
 
@@ -72,6 +73,15 @@ public sealed class HawCorePlugin : BasePlugin
                 GameHawNetworkContext.Capture, message => Log.LogInfo(message), GameHawEnemyProbe.Capture);
         }
         HawSettings.Initialize();
+        // CombatSharing：同一份面板采集/Squad v8 协议源码编入核心；在唯一 Harmony owner 上显式安装统计模块补丁。
+        try
+        {
+            CombatSharingRuntime.Install(harmony);
+        }
+        catch (Exception ex)
+        {
+            HawSettings.ReportError($"[HawCore] CombatSharing install failed: {ex.GetType().Name}: {ex.Message}");
+        }
         try
         {
             poller = AddComponent<HawConfigPoller>();
@@ -84,7 +94,11 @@ public sealed class HawCorePlugin : BasePlugin
         Log.LogInfo("[HawCore] SNet transport installed; frames use key 0xFFFD magic HAWC; v8 0xFFFE/CMPL passes through.");
     }
 
-    internal void TickNetwork(float now) => netCoordinator?.Tick(now);
+    internal void TickNetwork(float now)
+    {
+        netCoordinator?.Tick(now);
+        CombatSharingRuntime.Tick(now);
+    }
 
     // Called when a new expedition starts: the previous round's sequence and health cache are dropped.
     public void BeginRound(string round)
@@ -97,6 +111,7 @@ public sealed class HawCorePlugin : BasePlugin
     {
         // The shared foundation installs process-lifetime IL2CPP hooks. Refuse partial hot unload.
         if (replayFoundationStarted) return false;
+        try { CombatSharingRuntime.Shutdown(); } catch { }
         HawSettings.Shutdown();
         netCoordinator?.Dispose();
         netCoordinator = null;

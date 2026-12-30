@@ -28,6 +28,12 @@ public static class Log
 		return value.ToString("0.##", CultureInfo.InvariantCulture);
 	}
 
+	// Marks the one optional notice (a peer's unanswered greeting); Plugin demotes only this exact key's sink level.
+	internal static bool IsSilentNotice(string message)
+	{
+		return message != null && message.StartsWith("core-player-silent:", StringComparison.Ordinal);
+	}
+
 	public static string Pos(float x, float y, float z)
 	{
 		return "(" + x.ToString("0.00", CultureInfo.InvariantCulture) + ", " + y.ToString("0.00", CultureInfo.InvariantCulture) + ", " + z.ToString("0.00", CultureInfo.InvariantCulture) + ")";

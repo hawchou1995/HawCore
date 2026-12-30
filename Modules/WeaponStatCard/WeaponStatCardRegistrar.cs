@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using BepInEx;
 using BepInEx.Configuration;
@@ -25,13 +26,30 @@ public sealed class WeaponStatCardRegistrar : IHawModule
 /// <summary>Coalesces weight edits/reloads onto the Unity main thread. No state I/O or polling on quiet frames.</summary>
 internal sealed class WeaponCardSettingsRuntime : IDisposable
 {
+    private const string Section="评分权重";
+    private static readonly string[] AxisWeightKeys=
+    {
+        "普通 DPS 评分权重","精准倍率评分权重","满弹总伤害评分权重","20% 补给效率评分权重",
+        "单次扳机伤害评分权重","有效射程评分权重","硬直 DPS 评分权重","换弹效率评分权重",
+    };
+    private static readonly string[] AxisSwitchKeys=
+    {
+        "启用普通 DPS 评分","启用精准倍率评分","启用满弹总伤害评分","启用 20% 补给效率评分",
+        "启用单次扳机伤害评分","启用有效射程评分","启用硬直 DPS 评分","启用换弹效率评分",
+    };
+    private static readonly string[] LegacyWeightKeys=
+    {
+        "普通 DPS 权重","标准弱点 DPS 权重","弹匣总伤害权重","20% 补给效率权重","单次扳机伤害权重",
+    };
+    private static readonly double[] LegacyWeightDefaults={30d,30d,15d,15d,10d};
     private readonly HawModule module;
     private readonly ManualLogSource log;
     private readonly WeaponCardWeightConfig weightConfig=new();
-    private readonly ConfigEntry<double>[] entries;
+    private readonly ConfigEntry<double>[] axisEntries;
+    private readonly ConfigEntry<bool>[] axisSwitches;
     private int dirty=1, revision, disposed;
     private readonly WeaponCardHookLifecycle lifecycle=new();
-    private bool invalidReported, quarantineReported;
+    private bool axisInvalidReported, quarantineReported;
     private HawCorePlugin? plugin;
     private WeaponCardSettingsDriver? driver;
     private WeaponCardState? state;
@@ -40,23 +58,107 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
     internal WeaponCardSettingsRuntime(HawModule module,ManualLogSource log)
     {
         this.module=module;this.log=log;
-        const string section="评分权重";
-        const string guidance="相对权重，可为0；至少一项大于0，自动归一化。无效组合恢复上次有效设置。";
-        entries=new[]
+        double[] axisDefaults=ReadAxisDefaults(module.Config.ConfigFilePath);
+        // New keys are the only visible settings. Binding must not silently write migrated defaults to disk:
+        // the old keys stay as unbound orphaned entries so BepInEx preserves them for rollback.
+        bool saveOnConfigSet=module.Config.SaveOnConfigSet;
+        module.Config.SaveOnConfigSet=false;
+        try
         {
-            module.Config.Bind(section,"普通 DPS 权重",30d,"理论持续射击伤害，不计换弹。"+guidance),
-            module.Config.Bind(section,"标准弱点 DPS 权重",30d,"统一游戏精准倍率基准，不涉及特定敌人弱点。"+guidance),
-            module.Config.Bind(section,"弹匣总伤害权重",15d,"一次满弹匣可发射的总伤害。"+guidance),
-            module.Config.Bind(section,"20% 补给效率权重",15d,"名义资源包补给占最大携弹比例。"+guidance),
-            module.Config.Bind(section,"单次扳机伤害权重",10d,"一次扳机完整冲量伤害，包括适用弹丸和连发。"+guidance),
-        };
+            const string axisGuidance="相对权重，可为0；启用 5–8 项且启用项至少一项大于0，自动归一化。无效组合恢复上次有效设置。";
+            axisEntries=new[]
+            {
+                module.Config.Bind(Section,AxisWeightKeys[0],axisDefaults[0],"八维综合评分：理论持续射击伤害，不计换弹。"+axisGuidance),
+                module.Config.Bind(Section,AxisWeightKeys[1],axisDefaults[1],"八维综合评分：精准倍率，取代标准弱点 DPS 计分。"+axisGuidance),
+                module.Config.Bind(Section,AxisWeightKeys[2],axisDefaults[2],"八维综合评分：100% 总携弹全中非弱点总伤害。"+axisGuidance),
+                module.Config.Bind(Section,AxisWeightKeys[3],axisDefaults[3],"八维综合评分：20% 资源包补给占最大携弹比例。"+axisGuidance),
+                module.Config.Bind(Section,AxisWeightKeys[4],axisDefaults[4],"八维综合评分：单次扳机完整冲量伤害。"+axisGuidance),
+                module.Config.Bind(Section,AxisWeightKeys[5],axisDefaults[5],"八维综合评分：同池射程范围全域平均伤害保留率。"+axisGuidance),
+                module.Config.Bind(Section,AxisWeightKeys[6],axisDefaults[6],"八维综合评分：普通 DPS 乘以硬直倍率。"+axisGuidance),
+                module.Config.Bind(Section,AxisWeightKeys[7],axisDefaults[7],"八维综合评分：弹匣名义射击时长占射击与换弹总时长比例。"+axisGuidance),
+            };
+            const string switchGuidance="启用该评分维度；至少启用 5 项、至多 8 项。关闭项留空且不计分。";
+            axisSwitches=new[]
+            {
+                module.Config.Bind(Section,AxisSwitchKeys[0],true,switchGuidance),
+                module.Config.Bind(Section,AxisSwitchKeys[1],true,switchGuidance),
+                module.Config.Bind(Section,AxisSwitchKeys[2],true,switchGuidance),
+                module.Config.Bind(Section,AxisSwitchKeys[3],true,switchGuidance),
+                module.Config.Bind(Section,AxisSwitchKeys[4],true,switchGuidance),
+                module.Config.Bind(Section,AxisSwitchKeys[5],true,switchGuidance),
+                module.Config.Bind(Section,AxisSwitchKeys[6],true,switchGuidance),
+                module.Config.Bind(Section,AxisSwitchKeys[7],true,switchGuidance),
+            };
+        }
+        finally{module.Config.SaveOnConfigSet=saveOnConfigSet;}
+    }
+
+    /// <summary>New keys win when already on disk; a legacy-only cfg is read once only to seed migrated defaults.</summary>
+    private static double[] ReadAxisDefaults(string? path)
+    {
+        if(HasAnyAxisKeyOnDisk(path)) return WeaponCardWeightConfig.DefaultAxisRaw.ToArray();
+        return WeaponCardWeightConfig.MigrateLegacy(ReadLegacyWeights(path));
+    }
+
+    private static bool HasAnyAxisKeyOnDisk(string? path)
+    {
+        try
+        {
+            if(string.IsNullOrEmpty(path)||!File.Exists(path))return false;
+            return ReadSection(path).Any(pair=>Array.IndexOf(AxisWeightKeys,pair.Key)>=0||Array.IndexOf(AxisSwitchKeys,pair.Key)>=0);
+        }
+        catch{}
+        return false;
+    }
+
+    private static double[]? ReadLegacyWeights(string? path)
+    {
+        try
+        {
+            if(string.IsNullOrEmpty(path)||!File.Exists(path))return null;
+            var values=LegacyWeightDefaults.ToArray();
+            bool any=false;
+            foreach(var pair in ReadSection(path))
+            {
+                int index=Array.IndexOf(LegacyWeightKeys,pair.Key);
+                if(index<0)continue;
+                if(!double.TryParse(pair.Value,NumberStyles.Float,CultureInfo.InvariantCulture,out double value))return null;
+                values[index]=value;
+                any=true;
+            }
+            return any?values:null;
+        }
+        catch{return null;}
+    }
+
+    private static IEnumerable<(string Key,string Value)> ReadSection(string path)
+    {
+        bool inSection=false;
+        foreach(var rawLine in File.ReadAllLines(path))
+        {
+            var line=rawLine.Trim();
+            if(line.Length==0||line[0]=='#'||line[0]==';')continue;
+            if(line[0]=='['&&line[line.Length-1]==']')
+            {
+                inSection=string.Equals(line.Substring(1,line.Length-2).Trim(),Section,StringComparison.Ordinal);
+                continue;
+            }
+            if(!inSection)continue;
+            int equals=line.IndexOf('=');
+            if(equals<0)continue;
+            string value=line.Substring(equals+1).Trim();
+            int comment=value.IndexOfAny(new[]{'#',';'});
+            if(comment>=0)value=value.Substring(0,comment).Trim();
+            yield return (line.Substring(0,equals).Trim(),value);
+        }
     }
 
     internal void Initialize(HawCorePlugin? owner)
     {
         plugin=owner;
         module.EnabledChanged+=OnEnabled;
-        foreach(var entry in entries) entry.SettingChanged+=OnWeight;
+        foreach(var entry in axisEntries) entry.SettingChanged+=OnWeight;
+        foreach(var entry in axisSwitches) entry.SettingChanged+=OnWeight;
         // Offline registration/tests can inspect the module without creating any IL2CPP object.
         if(owner==null)return;
         driver=owner.AddComponent<WeaponCardSettingsDriver>();
@@ -70,7 +172,8 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
         if(Volatile.Read(ref disposed)!=0)return;
         Interlocked.Increment(ref revision);Interlocked.Exchange(ref dirty,1);
     }
-    private double[] ReadWeights()=>entries.Select(entry=>entry.Value).ToArray();
+    private double[] ReadAxisWeights()=>axisEntries.Select(entry=>entry.Value).ToArray();
+    private bool[] ReadAxisEnabled()=>axisSwitches.Select(entry=>entry.Value).ToArray();
 
     internal void Drain()
     {
@@ -78,18 +181,20 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
         try
         {
             int observed=Volatile.Read(ref revision);
-            double[] values=ReadWeights();
+            double[] values=ReadAxisWeights();
+            bool[] flags=ReadAxisEnabled();
             if(observed!=Volatile.Read(ref revision)){Interlocked.Exchange(ref dirty,1);return;}
-            if(weightConfig.TryAccept(values,out bool changed))
+            if(weightConfig.TryAcceptAxes(values,flags,out bool changed))
             {
-                invalidReported=false;
+                axisInvalidReported=false;
                 if(changed)lifecycle.WeightsChanged();
             }
             else
             {
-                if(!invalidReported){invalidReported=true;Warn("无效评分权重，保留上次有效设置。");}
-                // A concurrent new edit wins; otherwise restore only this module's five config entries, once.
-                if(observed==Volatile.Read(ref revision)&&ReadWeights().SequenceEqual(values)) RestoreWeights(observed,values);
+                if(!axisInvalidReported){axisInvalidReported=true;Warn("无效评分权重或维度开关，保留上次有效设置。");}
+                // A concurrent new edit wins; otherwise restore only this module's sixteen config entries, once.
+                if(observed==Volatile.Read(ref revision)&&ReadAxisWeights().SequenceEqual(values)&&ReadAxisEnabled().SequenceEqual(flags))
+                    RestoreAxes(observed,values,flags);
             }
 
             // One explicit dirty snapshot means at most one transition attempt. Failure leaves the feature gate
@@ -135,7 +240,7 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
         catch { return null; }
     }
 
-    private void RestoreWeights(int observed,double[] invalidValues)
+    private void RestoreAxes(int observed,double[] invalidWeights,bool[] invalidFlags)
     {
         try
         {
@@ -144,14 +249,17 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
             string path=module.Config.ConfigFilePath;
             bool stableBefore=!module.HasFileChanged();
             string? oldHash=stableBefore?TryFileHash(path):null;
-            if(observed!=Volatile.Read(ref revision)||!ReadWeights().SequenceEqual(invalidValues))return;
+            if(observed!=Volatile.Read(ref revision)
+                ||!ReadAxisWeights().SequenceEqual(invalidWeights)||!ReadAxisEnabled().SequenceEqual(invalidFlags))return;
             bool save=module.Config.SaveOnConfigSet;
             module.Config.SaveOnConfigSet=false;
             try
             {
-                for(int i=0;i<entries.Length;i++)if(entries[i].Value!=weightConfig.Raw[i]) entries[i].Value=weightConfig.Raw[i];
+                for(int i=0;i<axisEntries.Length;i++)if(axisEntries[i].Value!=weightConfig.AxisRaw[i]) axisEntries[i].Value=weightConfig.AxisRaw[i];
+                for(int i=0;i<axisSwitches.Length;i++)if(axisSwitches[i].Value!=weightConfig.AxisEnabled[i]) axisSwitches[i].Value=weightConfig.AxisEnabled[i];
                 int restored=Volatile.Read(ref revision);
-                bool currentMatches=ReadWeights().SequenceEqual(weightConfig.Raw);
+                bool currentMatches=ReadAxisWeights().SequenceEqual(weightConfig.AxisRaw)
+                    &&ReadAxisEnabled().SequenceEqual(weightConfig.AxisEnabled);
                 bool stableStamp=stableBefore&&!module.HasFileChanged();
                 bool stableHash=oldHash!=null&&string.Equals(oldHash,TryFileHash(path),StringComparison.Ordinal);
                 bool sameRevision=restored==Volatile.Read(ref revision);
@@ -173,7 +281,8 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
     {
         if(Interlocked.Exchange(ref disposed,1)!=0)return;
         module.EnabledChanged-=OnEnabled;
-        foreach(var entry in entries)entry.SettingChanged-=OnWeight;
+        foreach(var entry in axisEntries)entry.SettingChanged-=OnWeight;
+        foreach(var entry in axisSwitches)entry.SettingChanged-=OnWeight;
         if(lifecycle.Touched&&!lifecycle.Shutdown(WeaponPickerHooks.SetEnabled,WeaponPickerHooks.Uninstall))
             ReportFailure("关闭时数据卡清理未确认，已禁用交互。");
         var old=driver;driver=null;

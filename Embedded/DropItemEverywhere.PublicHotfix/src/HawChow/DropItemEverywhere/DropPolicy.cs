@@ -84,6 +84,21 @@ internal static class DropPolicy
 		return releasedSeconds >= graceSeconds;
 	}
 
+	internal static float NextHeldSeconds(float heldSeconds, float deltaSeconds, bool keyHeld, bool targetValid)
+	{
+		// Releasing the key pauses the hold inside the grace window; only a live press on a live target advances it.
+		if (!keyHeld || !targetValid)
+		{
+			return heldSeconds;
+		}
+		return heldSeconds + deltaSeconds;
+	}
+
+	internal static bool IsSameHoldIdentity(int targetId, int itemId, int heldTargetId, int heldItemId)
+	{
+		return targetId == heldTargetId && itemId == heldItemId;
+	}
+
 	internal static bool CanDeposit(int itemSlot, bool slotHasMatchingAnchor, bool containerOpen, bool slotEmpty, bool itemAllowsInteraction, bool packUseActive)
 	{
 		if (IsSupportedSlot(itemSlot) && slotHasMatchingAnchor && containerOpen && slotEmpty && itemAllowsInteraction)
@@ -131,26 +146,47 @@ internal static class DropPolicy
 		return !unselectSucceeded;
 	}
 
-	internal static PromptCleanup DecidePromptCleanup(string ownedText, string currentCharBuffer, string currentHeaderText)
+	internal static bool IsPromptTypeName(string text)
 	{
-		if (currentCharBuffer == null && currentHeaderText == null)
-		{
-			return PromptCleanup.Clear;
-		}
-		string text = NormalizePromptText(ownedText);
 		if (string.IsNullOrEmpty(text))
 		{
-			return PromptCleanup.Relinquish;
+			return false;
 		}
-		if (string.Equals(text, NormalizePromptText(currentCharBuffer), StringComparison.Ordinal))
+		string text2 = text.Trim();
+		return string.Equals(text2, "CharBuffer", StringComparison.Ordinal)
+			|| text2.EndsWith(".CharBuffer", StringComparison.Ordinal);
+	}
+
+	internal static bool IsPromptBufferReadable(string text)
+	{
+		return !IsPromptTypeName(text) && !string.IsNullOrEmpty(NormalizePromptText(text));
+	}
+
+	internal static PromptCleanup DecidePromptCleanup(string ownedText, string currentCharBuffer, string currentHeaderText)
+	{
+		// The CharBuffer is the composite prompt text the native layer just composed. When it is readable it
+		// is authoritative even if the TMP header is still showing the previous writer's text for a frame.
+		string text = IsPromptBufferReadable(currentCharBuffer) ? NormalizePromptText(currentCharBuffer) : null;
+		if (text == null && currentHeaderText == null)
 		{
 			return PromptCleanup.Clear;
 		}
-		if (!string.Equals(text, NormalizePromptText(currentHeaderText), StringComparison.Ordinal))
+		string text2 = NormalizePromptText(ownedText);
+		if (string.IsNullOrEmpty(text2))
 		{
 			return PromptCleanup.Relinquish;
 		}
-		return PromptCleanup.Clear;
+		if (!string.IsNullOrEmpty(text))
+		{
+			return string.Equals(text2, text, StringComparison.Ordinal) ? PromptCleanup.Clear : PromptCleanup.Relinquish;
+		}
+		// CharBuffer.ToString() can be an interop type name or empty: ignore it and fall back to the header.
+		string text3 = NormalizePromptText(currentHeaderText);
+		if (string.IsNullOrEmpty(text3))
+		{
+			return PromptCleanup.Clear;
+		}
+		return string.Equals(text2, text3, StringComparison.Ordinal) ? PromptCleanup.Clear : PromptCleanup.Relinquish;
 	}
 
 	internal static string NormalizePromptText(string text)
@@ -369,4 +405,35 @@ internal static class DropPolicy
 		}
 		return true;
 	}
+	internal static bool CanRunPlacement(bool applicationFocused, bool gameplayFocus, bool inLevel, bool locallyOwned, bool alive, bool downed)
+	{
+		return applicationFocused && gameplayFocus && inLevel && locallyOwned && alive && !downed;
+	}
+
+	internal static bool ShouldClaimOnAwake(bool hasLiveCurrentInstance)
+	{
+		return !hasLiveCurrentInstance;
+	}
+
+	internal static bool ShouldRestoreInstance(bool isCurrentInstance, bool hasValidCurrentInstance, bool isCurrentLocalAgent)
+	{
+		return !isCurrentInstance && !hasValidCurrentInstance && isCurrentLocalAgent;
+	}
+
+	internal static bool IsAgentBindWindowOpen(int bindFrame, int currentFrame)
+	{
+		// Attach assigns Agent synchronously after AddComponent, so only the Awake frame may excuse a missing Agent.
+		return bindFrame >= 0 && bindFrame == currentFrame;
+	}
+
+	internal static bool UpdateReleaseLatch(bool awaitingRelease, bool keyHeld, bool interrupted)
+	{
+		// Any interruption latches until a later active frame observes a real key-up; then the same press cannot re-arm.
+		if (interrupted)
+		{
+			return true;
+		}
+		return awaitingRelease && keyHeld;
+	}
+
 }

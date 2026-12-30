@@ -24,6 +24,27 @@ internal sealed class LandingTimingBudget
 internal static class LandingTiming
 {
     private static readonly LandingTimingBudget Budget = new();
+    internal const int InLevelFrames = 20;
+    private static int _inLevelFrames;
+
+    // Keeps the whole StopElevatorRide window, plus the first 20 frames after InLevel
+    // begins so a slow frame right after the elevator handoff is still attributable.
+    // Any other state resets the InLevel window for the next entry.
+    internal static bool Track(eGameStateName state)
+    {
+        if (state != eGameStateName.InLevel)
+        {
+            _inLevelFrames = 0;
+            return state == eGameStateName.StopElevatorRide;
+        }
+        if (_inLevelFrames < InLevelFrames)
+        {
+            _inLevelFrames++;
+            return true;
+        }
+        return false;
+    }
+
     internal static Scope Begin(bool enabled, string phase, string? owner = null, int remaining = -1)
         => enabled && Budget.Available
             ? new Scope(Stopwatch.GetTimestamp(), phase, owner, remaining, GameEventSources.State)

@@ -80,6 +80,19 @@ internal static class WeaponCardPresentation
         return true;
     }
 
+    private static bool ValidScalar(double? value) => value.HasValue && double.IsFinite(value.Value) && value.Value >= 0;
+    private static bool HasExtraValue(WeaponCardExtra? extra)
+        => extra != null && (ValidScalar(extra.Precision) || ValidScalar(extra.StaggerDps) || ValidScalar(extra.ReloadSeconds)
+            || ValidScalar(extra.ReloadEfficiency) || (extra.Falloff != null && extra.Falloff.RetentionAt(0) != null));
+    private static bool DuplicateScoredAxis(WeaponStatCardData data, string label)
+    {
+        if (label == "精准倍率" && ValidScalar(data.Extra?.Precision)) return true;
+        if (label == "硬直 DPS" && ValidScalar(data.Extra?.StaggerDps)) return true;
+        if (label == "换弹效率" && ValidScalar(data.Extra?.ReloadEfficiency)) return true;
+        if ((label is "衰减开始" or "衰减结束") && data.Extra?.Falloff is WeaponFalloff falloff && falloff.RetentionAt(0) != null) return true;
+        return false;
+    }
+
     internal static IReadOnlyList<WeaponStatField> Filter(WeaponStatCardData data,bool ranked)
     {
         var result=new List<WeaponStatField>();
@@ -91,6 +104,7 @@ internal static class WeaponCardPresentation
             // The rating block already prints admitted scalar metrics; never duplicate them.
             // Non-admitted or unranked known static values (including the 20% supply percentage) stay visible.
             if(ranked&&metric>=0&&ValidMetric(data,metric))continue;
+            if(ranked&&DuplicateScoredAxis(data,label))continue;
             if(metric<0&&!ReferenceFields.Contains((field.Group,label)))continue;
             if(!Applicable(label,value))continue;
             result.Add(new(label,value){Group=field.Group});
@@ -135,7 +149,7 @@ internal static class WeaponCardPresentation
 
     internal static string Status(WeaponStatCardData data,bool ranked,bool hasFields)
     {
-        if(hasFields||ranked&&Enumerable.Range(0,5).Any(i=>ValidMetric(data,i)))return string.Empty;
+        if(hasFields||ranked&&(Enumerable.Range(0,5).Any(i=>ValidMetric(data,i))||HasExtraValue(data.Extra)))return string.Empty;
         bool conflict=data.Fields.Any(f=>f.Group=="来源" &&
             f.Label is "数据来源冲突" or "模式来源冲突" or "弹丸模型" or "装备数据");
         if(conflict||ranked&&data.ComparisonModel=="unverified")return "数据未确认 · 暂无参考属性";

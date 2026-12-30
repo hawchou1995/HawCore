@@ -33,6 +33,7 @@ internal sealed class TeamNetwork
         // Dedicated non-game channel. Do not accept or open sessions, change relay settings or touch game queues.
         private const int Channel = 0x544d5601;
         private readonly Dictionary<ulong,(int GamePing,int RouteMs)> estimates = new();
+        private readonly Dictionary<ulong,int> overhaul = new();
         private Il2CppStructArray<byte>? buffer;
         private Harmony? counters;
         private bool unavailable;
@@ -63,7 +64,7 @@ internal sealed class TeamNetwork
         }
         public NetworkRoster Roster()
         {
-            estimates.Clear();
+            estimates.Clear(); overhaul.Clear();
             var scope = Current();
             if (scope.Lobby == 0) { Release(); return default; }
             var lobby = new CSteamID(scope.Lobby);
@@ -83,6 +84,7 @@ internal sealed class TeamNetwork
                         int member = Array.IndexOf(ids,author);
                         if (member >= 0 && author != scope.Self)
                             estimates[author] = (p.Ping,ReadRoute(lobby,p,author,member+1));
+                            overhaul[author] = GnoLatencyLink.Read(scope.Lobby,scope.Self,author);
                     }
             return new(scope,ids,SteamUtils.GetServerRealTime());
         }
@@ -122,6 +124,7 @@ internal sealed class TeamNetwork
             Plugin.Logger.LogWarning($"Steam 路由位置的大厅数据读写失败：{e.GetType().Name}；原往返读数不受影响。");
         }
         public int RouteEstimate(ulong peer) => estimates.TryGetValue(peer,out var reading) ? reading.RouteMs : -1;
+        public int OverhaulRtt(ulong peer) => overhaul.TryGetValue(peer,out var rtt) ? rtt : -1;
         public (int Route,int Estimate) Inspect(ulong peer, bool compatible)
         {
             if (!estimates.TryGetValue(peer,out var reading)) return (0,-1);
@@ -246,7 +249,7 @@ internal sealed class TeamNetwork
                 }
                 catch (Exception e) { WarnRouteMetadata(e); }
             }
-            estimates.Clear(); buffer = null; routePublication.Reset(); routeLobby = 0; SteamRouteEstimate.Reset();
+            estimates.Clear(); overhaul.Clear(); buffer = null; routePublication.Reset(); routeLobby = 0; SteamRouteEstimate.Reset();
         }
     }
 }

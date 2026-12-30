@@ -30,7 +30,7 @@ internal sealed class WeaponCardState
     private static bool ValidScope(WeaponCardScope scope) => !string.IsNullOrWhiteSpace(scope.Profile)
         && !string.IsNullOrWhiteSpace(scope.Rundown) && WeaponCardRanking.IsGearSlot(scope.Slot);
     private static bool ValidMetric(WeaponCardScope scope,int? metric) => !metric.HasValue
-        || (WeaponCardRanking.IsRankedSlot(scope.Slot) && metric.Value>=0 && metric.Value<=WeaponCardRanking.OverallSortMetric);
+        || (WeaponCardRanking.IsRankedSlot(scope.Slot) && metric.Value>=0 && metric.Value<=WeaponSortMenuPolicy.MaxMetric);
     private ScopeState GetOrCreate(WeaponCardScope scope)
     {
         if (!state.TryGetValue(scope,out var entry)) state.Add(scope,entry=new ScopeState());
@@ -121,9 +121,18 @@ internal sealed class WeaponCardState
             return true;
         }
         int metric=sort.Metric.Value;
-        // Metric 5 is an extra sort key over the same five axes, never a sixth axis or weight.
+        // Metric 5 is the existing composite score; 6..10 are single-axis sort keys over the same full-pool metric model.
         var scores=metric==WeaponCardRanking.OverallSortMetric ? ratings??WeaponCardRanking.Rate(input,WeaponCardWeights.Default) : null;
-        var measured=loose.Select(row=>(Row:row,Value:scores!=null?OverallScore(row,scores):WeaponCardRanking.Metric(row,metric))).ToArray();
+        var extents=new Dictionary<string,double>(StringComparer.Ordinal);
+        double SortExtent(WeaponCardRow row)
+        {
+            if(metric<=WeaponCardRanking.OverallSortMetric||string.IsNullOrWhiteSpace(row.ComparisonModel))return 0d;
+            string model=row.ComparisonModel??string.Empty;
+            if(!extents.TryGetValue(model,out double extent))
+                extents[model]=extent=WeaponCardRanking.RangeExtent(input.Where(other=>string.Equals(other.ComparisonModel,row.ComparisonModel,StringComparison.Ordinal)));
+            return extent;
+        }
+        var measured=loose.Select(row=>(Row:row,Value:scores!=null?OverallScore(row,scores):WeaponCardRanking.SortValue(row,metric,SortExtent(row)))).ToArray();
         // The requested metric cannot compare heterogeneous models. Preserve valid pin order and native
         // loose order; keep the preference for a later compatible roster, never silently conflate models.
         if(measured.Where(x=>x.Value.HasValue).Select(x=>x.Row.ComparisonModel).Distinct(StringComparer.Ordinal).Skip(1).Any())

@@ -33,6 +33,7 @@ public sealed class HandshakeTransport
     private double phaseStartedAt = double.NaN;
     private bool attached;
     private bool senderAware;
+    private long readyRevision;
 
     public HandshakeTransport(IHawTransport transport, HawVersion local, bool isHost, string localSender, string round, Action<string>? log, HandshakeBinding? binding = null)
         : this(transport, local, isHost, localSender, round, log, binding, null)
@@ -72,6 +73,9 @@ public sealed class HandshakeTransport
 
     public IReadOnlyCollection<string> ReadyPeers => readyPeers;
 
+    // Advances on every Ready peer add/remove, so the host can resend state for a same-count swap or reconnect.
+    internal long ReadyRevision => readyRevision;
+
     public HawVersion? NegotiatedVersion => session.NegotiatedVersion;
 
     // Only Ready peers that negotiated the optional kill-sync minor receive kill events.
@@ -92,6 +96,24 @@ public sealed class HandshakeTransport
         }
     }
 
+    // Only Ready peers that negotiated the optional cumulative score minor receive score snapshots.
+    internal bool SupportsTeamScore(string sender) =>
+        readyPeers.Contains(sender)
+        && hostSessions.TryGetValue(sender, out var peer)
+        && peer != null
+        && Protocol.SupportsTeamScore(peer.NegotiatedVersion?.Minor ?? 0);
+
+    internal IReadOnlyCollection<string> ScoreReadyPeers
+    {
+        get
+        {
+            var list = new List<string>();
+            foreach (var sender in readyPeers)
+                if (SupportsTeamScore(sender)) list.Add(sender);
+            return list;
+        }
+    }
+
     public bool StartClient(double now)
     {
         if (IsHost || State != HandshakeTransportState.Idle)
@@ -102,7 +124,9 @@ public sealed class HandshakeTransport
         var hello = session.Begin(localSender);
         if (localVersion.Minor >= Protocol.KillOptionalMinor)
         {
-            hello = hello with { Minors = new[] { Protocol.Minor, Protocol.KillOptionalMinor } };
+            var minors = new List<int> { Protocol.Minor, Protocol.KillOptionalMinor };
+            if (localVersion.Minor >= Protocol.ScoreOptionalMinor) minors.Add(Protocol.ScoreOptionalMinor);
+            hello = hello with { Minors = minors };
         }
         State = HandshakeTransportState.AwaitingAck;
         phaseStartedAt = now;
@@ -176,6 +200,7 @@ public sealed class HandshakeTransport
         session = new HawHandshakeSession(localVersion, IsHost);
         hostSessions.Clear();
         readyPeers.Clear();
+        readyRevision = 0;
         State = HandshakeTransportState.Idle;
         seq = 0;
         phaseStartedAt = double.NaN;
@@ -258,7 +283,7 @@ public sealed class HandshakeTransport
                             peer = new HawHandshakeSession(localVersion, true);
                             hostSessions[envelope.Sender] = peer;
                         }
-                        readyPeers.Remove(envelope.Sender);
+                        if (readyPeers.Remove(envelope.Sender)) readyRevision++;
                         session = peer;
                         var ack = session.ReceiveHello(hello, round, localSender);
                         State = ack.Accepted ? HandshakeTransportState.AwaitingReady : HandshakeTransportState.Rejected;
@@ -305,7 +330,7 @@ public sealed class HandshakeTransport
                         if (session.ReceiveReady(readyValue))
                         {
                             State = HandshakeTransportState.Ready;
-                            readyPeers.Add(envelope.Sender);
+                            if (readyPeers.Add(envelope.Sender)) readyRevision++;
                             HawNetDiagnostics.Increment(ref HawNetDiagnostics.HandshakeReadyAccepted);
                         }
                         else

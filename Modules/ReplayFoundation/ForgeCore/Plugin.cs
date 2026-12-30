@@ -37,7 +37,7 @@ internal static class Plugin
 			ManualLogSource source = ((id == Id) ? own : BepInEx.Logging.Logger.CreateLogSource(id));
 			return delegate(string message)
 			{
-				source.LogError(message);
+				source.Log((id == Id && HawReplayFoundation.Log.IsSilentNotice(message)) ? LogLevel.Warning : LogLevel.Error, message);
 			};
 		};
 		Logger = HawReplayFoundation.Log.For(Id);

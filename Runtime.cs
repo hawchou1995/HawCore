@@ -151,6 +151,16 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
 
     private readonly Dictionary<MonsterKey, double> healthReceivedAt = new();
     private readonly Func<double> clock;
+    private bool scoreTrusted;
+    private double scoreReceivedAt;
+    private bool scoreSessionActive;
+    internal const double ScoreFreshSeconds = 3.0;
+    internal TeamScoreLedger Scores { get; private set; } = new();
+    private readonly HashSet<ulong> knownScorePlayers = new();
+    internal long ScoreRoundKey { get; private set; }
+    internal bool ScoreCapable { get; private set; }
+    internal bool ScoreSessionActive { get => scoreSessionActive; set => scoreSessionActive = value; }
+    internal long NowMs => (long)Math.Floor(clock() * 1000.0);
 
     public HawCoreService(bool host, HawVersion version, RoundId round)
         : this(host, version, round, null)
@@ -163,6 +173,9 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
         Version = version;
         CurrentRound = round;
         this.clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+        ScoreRoundKey = RoundKeyOf(round.Value);
+        Scores.BeginRound(ScoreRoundKey);
+        Kills.Subscribe(OnValidHostKill);
     }
 
     public bool IsHost { get; private set; }
@@ -173,6 +186,7 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
     {
         requireSessionToken = negotiatedMinor >= 1;
         KillCapable = Protocol.SupportsHostKills(negotiatedMinor);
+        ScoreCapable = Protocol.SupportsTeamScore(negotiatedMinor);
     }
 
     private void RetireCurrentToken()
@@ -198,6 +212,9 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
             seq.Clear();
             health.Clear();
             healthReceivedAt.Clear();
+            Scores.BeginRound(ScoreRoundKey);
+            knownScorePlayers.Clear();
+            ResetScoreTrust();
         }
         return true;
     }
@@ -227,6 +244,9 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
         {
             RetireCurrentToken();
             seq.Clear();
+            Scores.BeginRound(ScoreRoundKey);
+            knownScorePlayers.Clear();
+            ResetScoreTrust();
         }
         remoteSender = sender;
         verifiedSender = sender;
@@ -242,9 +262,13 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
         remoteSender = null;
         verifiedSender = null;
         KillCapable = false;
+        ScoreCapable = false;
         seq.Clear();
         health.Clear();
         healthReceivedAt.Clear();
+        Scores.BeginRound(ScoreRoundKey);
+        knownScorePlayers.Clear();
+        ResetScoreTrust();
         if (State == ConnectionState.Ready)
         {
             State = ConnectionState.Disconnected;
@@ -257,17 +281,21 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
     {
         remoteSender = null;
         KillCapable = false;
+        ScoreCapable = false;
         health.Clear();
         healthReceivedAt.Clear();
+        ResetScoreTrust();
         if (State == ConnectionState.Ready)
         {
             State = ConnectionState.Disconnected;
         }
     }
 
-    // Kill packets are validated against the active verified session token; they never retire or
-    // replace a health-verified token. A kill arriving before the first health batch may seed it.
-    internal bool ValidateKillToken(long token)
+    // Kill and score packets are validated against the active verified session token; they never retire or
+    // replace a health-verified token. An event arriving before the first health batch may seed it.
+    internal bool ValidateKillToken(long token) => ValidateEventToken(token);
+
+    internal bool ValidateEventToken(long token)
     {
         if (token == 0L || retiredTokens.Contains(token)) return false;
         if (hostSessionToken == 0L)
@@ -370,6 +398,20 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
             if (!AcceptHostSessionToken(m.Ack)) return false;
         }
 
+        bool isScore = string.Equals(m.Type, TeamScoreWire.SnapshotType, StringComparison.Ordinal);
+        TeamScoreRow[]? scoreRows = null;
+        long scoreRoundKey = 0L;
+        if (isScore)
+        {
+            // Client-only receiver: the host never accepts cumulative rows from a client (echo/role guard).
+            if (IsHost || State != ConnectionState.Ready || !ScoreCapable) return false;
+            if (m.Haw != Protocol.Version
+                || !string.Equals(m.Ns, Protocol.HawCoreNamespace, StringComparison.Ordinal)) return false;
+            if (!TeamScoreWire.TryDecode(m.Payload, out scoreRoundKey, out scoreRows)
+                || scoreRoundKey != ScoreRoundKey) return false;
+            if (!ValidateEventToken(m.Ack)) return false;
+        }
+
         var key = (m.Sender, m.Ns, m.Type);
         if (seq.TryGetValue(key, out var last))
         {
@@ -378,6 +420,7 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
                 if (healthEntries != null) HawNetDiagnostics.Increment(ref HawNetDiagnostics.HealthDuplicate);
                 else if (string.Equals(m.Type, HostKillWire.EventType, StringComparison.Ordinal))
                     HawNetDiagnostics.Increment(ref HawNetDiagnostics.KillDuplicate);
+                else if (isScore) TeamScoreDiagnostics.Increment(ref TeamScoreDiagnostics.Duplicate);
                 return false;
             }
 
@@ -405,6 +448,24 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
             }
             HawNetDiagnostics.Increment(ref HawNetDiagnostics.HealthAccepted);
         }
+        if (isScore && scoreRows != null)
+        {
+            // Whole-row replacement only: MergeRow rejects stale versions and never adds to local values.
+            // Version 0 is reserved for an explicit authoritative zero row (unscored known team member).
+            for (int i = 0; i < scoreRows.Length; i++)
+            {
+                var row = scoreRows[i];
+                if (row.Version == 0L)
+                {
+                    if (!Scores.TryGetRow(row.Lookup, out _)) knownScorePlayers.Add(row.Lookup);
+                    continue;
+                }
+                Scores.MergeRow(ScoreRoundKey, row);
+                if (Scores.TryGetRow(row.Lookup, out _)) knownScorePlayers.Remove(row.Lookup);
+            }
+            NoteScoreSnapshotReceived();
+            TeamScoreDiagnostics.Increment(ref TeamScoreDiagnostics.Accepted);
+        }
         return true;
     }
 
@@ -421,6 +482,12 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
         requireSessionToken = false;
         verifiedSender = null;
         KillCapable = false;
+        ScoreCapable = false;
+        ScoreRoundKey = RoundKeyOf(round.Value);
+        Scores.BeginRound(ScoreRoundKey);
+        knownScorePlayers.Clear();
+        ResetScoreTrust();
+        scoreSessionActive = false;
     }
 
     public void NewRound(RoundId round) => StartNewRound(round);
@@ -430,6 +497,106 @@ public sealed class HawCoreService : IHawCore, IMonsterHealthCache, IParamRegist
     public bool Register(string key, object value) => parameters.Register(key, value);
 
     public bool TryGet(string key, out object value) => parameters.TryGet(key, out value);
+
+    // Host-only integration ingress shared by TeamScoreSync.RecordEffectiveDamage (already-deduped effective loss).
+    internal void RecordEffectiveDamage(ulong playerLookup, double effectiveLoss)
+    {
+        if (!IsHost || !HostKillSessionActive || !scoreSessionActive) return;
+        Scores.RecordEffectiveDamage(playerLookup, effectiveLoss);
+    }
+
+    // Host roster integration: a known team member with no score yet is exposed as an authoritative zero row.
+    internal void EnsureKnownScorePlayer(ulong lookup)
+    {
+        if (lookup == 0UL || !IsHost || !scoreSessionActive) return;
+        knownScorePlayers.Add(lookup);
+    }
+
+    internal TeamScoreRow[] SnapshotScoreRows()
+    {
+        TeamScoreRow[] rows = Scores.SnapshotRows();
+        if (!IsHost || knownScorePlayers.Count == 0) return rows;
+        var present = new HashSet<ulong>();
+        for (int i = 0; i < rows.Length; i++) present.Add(rows[i].Lookup);
+        List<TeamScoreRow>? all = null;
+        foreach (ulong lookup in knownScorePlayers)
+        {
+            if (present.Contains(lookup)) continue;
+            all ??= new List<TeamScoreRow>(rows);
+            all.Add(new TeamScoreRow(lookup, 0, 0, 0, 0, 0, 0, 0L));
+        }
+        if (all == null) return rows;
+        all.Sort(static (left, right) => left.Lookup.CompareTo(right.Lookup));
+        return all.ToArray();
+    }
+
+    internal bool TryGetCombatScore(ulong lookup, out int minor, out int elite, out int boss,
+        out int totalPoints, out int hitPoints, out int killPoints, out long revision)
+    {
+        minor = elite = boss = totalPoints = hitPoints = killPoints = 0;
+        revision = 0L;
+        if (lookup == 0UL || ScoreTrust != CombatScoreTrust.Synced) return false;
+        if (Scores.TryGetRow(lookup, out var row) && row.Version > 0L)
+        {
+            minor = row.MinorKills;
+            elite = row.EliteKills;
+            boss = row.BossKills;
+            hitPoints = row.HitPoints;
+            killPoints = row.KillBonus;
+            totalPoints = row.Total;
+            revision = row.Version;
+            return true;
+        }
+        // Explicit authoritative zero row for an unscored known player; unknown players remain false.
+        return knownScorePlayers.Contains(lookup);
+    }
+
+    internal CombatScoreTrust ScoreTrust
+    {
+        get
+        {
+            if (!scoreSessionActive) return CombatScoreTrust.Unavailable;
+            if (IsHost) return HostKillSessionActive ? CombatScoreTrust.Synced : CombatScoreTrust.LocalEstimate;
+            if (State != ConnectionState.Ready || !ScoreCapable || !scoreTrusted) return CombatScoreTrust.LocalEstimate;
+            if (clock() - scoreReceivedAt > ScoreFreshSeconds) return CombatScoreTrust.LocalEstimate;
+            return CombatScoreTrust.Synced;
+        }
+    }
+
+    // Valid kills delivered by HostKillDispatcher feed the host's per-player ledger; clients use host snapshots.
+    private void OnValidHostKill(long token, long seq, ushort globalId, ulong killerLookup,
+        float maxHealth, byte cause, bool isScout, sbyte sleeping, bool remote)
+    {
+        if (!IsHost || remote || !HostKillSessionActive || !scoreSessionActive) return;
+        Scores.RecordHostKill(ScoreRoundKey, token, seq, killerLookup, maxHealth, NowMs);
+    }
+
+    private void NoteScoreSnapshotReceived()
+    {
+        scoreTrusted = true;
+        scoreReceivedAt = clock();
+    }
+
+    private void ResetScoreTrust()
+    {
+        scoreTrusted = false;
+        scoreReceivedAt = 0.0;
+    }
+
+    private static long RoundKeyOf(string? value)
+    {
+        ulong hash = 14695981039346656037UL;
+        if (value != null)
+        {
+            for (int i = 0; i < value.Length; i++)
+            {
+                hash ^= value[i];
+                hash *= 1099511628211UL;
+            }
+        }
+        long key = unchecked((long)hash);
+        return key == 0L ? 1L : key;
+    }
 
     private static int Priority(HealthSource source) => source switch
     {

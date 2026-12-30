@@ -16,6 +16,14 @@ internal sealed class NetworkLink
     internal static (int Route,int Estimate) CachedEstimate(int ping) => ping is > 0 and <= 10_000 ? (6,ping) : (0,-1);
     internal int History => sent.Length + arrivals.Count + rtts.Count; // <= 60 slots total
     internal double LastArrival => lastArrival;
+    // Lowest valid RTT sample from the current route/peer/session inside the recent window; -1 when none.
+    internal int MinRtt(double now, double window)
+    {
+        int min = -1;
+        foreach (var sample in rtts)
+            { double age = now - sample.Time; if (age >= 0 && age <= window && (min < 0 || sample.Ms < min)) min = sample.Ms; }
+        return min;
+    }
     internal void Pause()
     {
         arrivals.Clear(); rtts.Clear(); lastAck = txSeq; remoteLoss = -1;

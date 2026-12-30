@@ -54,6 +54,9 @@ public sealed class HawConsumerApi
 
     public string Version => service.Version.Major + "." + service.Version.Minor;
 
+    // Shared hit-pulse / kill-chain window (ms), refreshed from the active rundown's weapon pool.
+    public int CombatComboWindowMs => CombatComboTiming.WindowMs;
+
     public string Round => service.CurrentRound.Value;
 
     public bool RegisterParam(string key, object value) => service.RegisterParam(key, value);
