@@ -41,6 +41,9 @@ internal sealed class SettingsUiCustomEntry
     internal string ActionLabel { get; set; }
     internal Action OnActivate { get; set; }
     internal IReadOnlyList<string> SearchTerms { get; set; }
+    // 可选前台子窗口契约（由 HawSettingsUi.SetEntryChildWindow 附加）；为 null 时沿用原有“先关面板再回调”。
+    internal Func<bool>? IsChildOpen { get; set; }
+    internal Action? CloseChild { get; set; }
 }
 
 internal sealed class SettingsUiFieldSearchMetadata
@@ -140,6 +143,19 @@ internal static class SettingsUiCustomRegistry
             var created = new SettingsUiCustomEntry(cleanId, canonicalCategory, cleanLabel, cleanDescription, cleanActionLabel, onActivate, cleanTerms);
             entriesById[cleanId] = created;
             entryList.Add(created);
+            return true;
+        }
+    }
+
+    /// <summary>为已注册入口附加或解除可选前台子窗口契约；isOpen 为 null 时解除绑定。</summary>
+    internal static bool SetEntryChildWindow(string id, Func<bool>? isOpen, Action? close)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        lock (Gate)
+        {
+            if (!entriesById.TryGetValue(id, out var entry)) return false;
+            entry.IsChildOpen = isOpen;
+            entry.CloseChild = isOpen == null ? null : close;
             return true;
         }
     }

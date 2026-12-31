@@ -12,6 +12,7 @@ namespace HawCore;
 ///   HawSettingsUi.RegisterCategory("PerProfile", "档位配置", 12, "按当前游戏档位独立设置");
 ///   HawSettingsUi.RegisterEntry("MyMod.PerProfileEditor", "PerProfile", "当前档位编辑", "修改当前档位的独立参数", "打开编辑器",
 ///       () => MyEditorWindow.Open(), new[] { "profile", "档位", "dangwei" });
+///   HawSettingsUi.SetEntryChildWindow("MyMod.PerProfileEditor", () => MyEditorWindow.IsOpen, MyEditorWindow.Close);
 ///   HawSettingsUi.RegisterSearchField("MyMod", "Combat", "RecoilScale", "后坐力倍率", new[] { "recoil", "后坐" });
 ///
 /// 纯反射用法（与 KillFeed/NativeSpectator 的 HawCore 桥相同模式）：
@@ -49,6 +50,17 @@ public static class HawSettingsUi
     /// <summary>注销指定 id 的设置入口；不存在时返回 false。</summary>
     public static bool UnregisterEntry(string id)
         => SettingsUiCustomRegistry.UnregisterEntry(id);
+
+    /// <summary>
+    /// 可选：为已注册的设置入口附加前台子窗口契约（例如打开模组自己的编辑器窗口）。
+    /// 入口触发后先执行原 onActivate；若随后 isOpen() 返回 true，HawCore 设置面板保持打开并保留当前分类、模组详情、
+    /// 搜索内容、范围选中与滚动位置，子窗口作为唯一前台接管输入与绘制；父页在子窗口期间不处理输入、不覆盖子窗口。
+    /// 子窗口打开期间关闭 HawCore 面板（离开设置页、卸载、关闭按钮、异常收尾）会调用 close() 请求子窗口同步关闭，异常隔离。
+    /// isOpen 返回 false 或回调/查询抛错时父页保持可用，不进入前台锁定。isOpen 传 null 解除绑定，恢复默认“先关面板再回调”。
+    /// 只影响该 id 的入口，不改变其他 RegisterEntry 的签名、二进制和默认关闭行为。
+    /// </summary>
+    public static bool SetEntryChildWindow(string id, Func<bool>? isOpen, Action? close)
+        => SettingsUiCustomRegistry.SetEntryChildWindow(id, isOpen, close);
 
     /// <summary>
     /// 为模块的某个真实配置字段注册中文标题覆盖与附加搜索关键词（与 Config.Bind / HawSettings.Register 调用先后顺序无关）。

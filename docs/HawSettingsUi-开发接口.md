@@ -2,7 +2,7 @@
 
 本文面向依赖 HawCore 的第三方模组，说明如何在**不修改 HawCore 本体、不引用 internal 成员**的前提下，通过公开的 `HawCore.HawSettingsUi` 与原有六参 `HawCore.HawSettings.Register` 扩展设置页。
 
-> 版本说明：当前源码工程版本为 **1.3.28**（`HawCore.csproj`）。`HawSettingsUi` 等扩展接口自 **1.1.9** 起随包发布，旧版已发布的 1.1.8 不包含这些 API。接入前请确认目标 `HawCore.dll` 版本不低于 1.1.9，且其中存在 `HawCore.HawSettingsUi` 类型。
+> 版本说明：当前源码工程版本为 **1.3.29**（`HawCore.csproj`）。`HawSettingsUi` 等扩展接口自 **1.1.9** 起随包发布，旧版已发布的 1.1.8 不包含这些 API。接入前请确认目标 `HawCore.dll` 版本不低于 1.1.9，且其中存在 `HawCore.HawSettingsUi` 类型。
 
 ## 1. 硬依赖
 
@@ -145,6 +145,7 @@ internal static class MyModReflectionBridge
 | `UnregisterCategory(key)` | 注销自定义分类覆盖 | 存在并删除 `true` |
 | `RegisterEntry(id, categoryKey, label, description, actionLabel, onActivate, searchTerms)` | 注册/更新设置入口（不创建配置文件、不带总开关） | 新建 `true`；原位更新 `false` |
 | `UnregisterEntry(id)` | 注销设置入口 | 存在并删除 `true` |
+| `SetEntryChildWindow(id, isOpen, close)` | 1.3.29 起可选：为入口附加前台子窗口契约，打开时保持设置面板与原导航/搜索/滚动状态；`isOpen` 传 null 解除绑定恢复默认行为 | 入口存在并更新 `true`；不存在 `false` |
 | `RegisterSearchField(moduleId, section, key, label, searchTerms)` | 为真实配置字段注册标题覆盖与搜索关键词（与 `Config.Bind` 顺序无关） | 首次注册 `true`；已存在并合并更新 `false` |
 | `UnregisterSearchField(moduleId, section, key)` | 清除字段自定义标题与关键词 | 存在并删除 `true` |
 
@@ -160,7 +161,7 @@ internal static class MyModReflectionBridge
 - 分类 key、入口 id、搜索字段 key 不能为空、不能含首尾空白或控制字符，否则抛出 `ArgumentException`。
 - 内置分类及默认排序：`便捷功能 0`、`辅助 1`、`修复 2`、`视觉 3`、`界面 4`，未显式注册的其它分类默认 `50`，`其他 90`、`未分类 100`。
 - `RegisterSearchField` 不要用于模组主开关键（主开关只在模组列表以快捷开关呈现，详情页不显示该字段）。
-- 入口 `onActivate` 在面板关闭并恢复原生输入后执行；不要依赖面板内部状态。
+- 入口 `onActivate` 默认在面板关闭并恢复原生输入后执行；若通过 1.3.29 的 `SetEntryChildWindow` 附加了前台子窗口且回调后 `isOpen()` 为真，面板保持打开并暂停父页输入/绘制，关闭子窗口后回到原位置。
 - 面板打开期间每秒刷新目录快照，运行中注册/注销最多约 1 秒内反映到界面；注销/卸载时记得清理注册项。
 
 ## 6. 外部程序集编译验证方法

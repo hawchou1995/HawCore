@@ -1,6 +1,6 @@
 # HawCore
 
-GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawChow.HawCore`，版本 1.3.28。所有内置模组共用同一份全局配置，游戏设置页提供全中文的「模组设置」界面。
+GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawChow.HawCore`，版本 1.3.29。所有内置模组共用同一份全局配置，游戏设置页提供全中文的「模组设置」界面。
 
 源码与版本记录见 [GitHub — hawchou1995/HawCore](https://github.com/hawchou1995/HawCore)。
 
@@ -9,7 +9,7 @@ GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawCho
 ## 安装与依赖
 
 - 依赖 `BepInEx-BepInExPack_GTFO-3.2.4` 与 `GTFOModding-GTFO_API-0.6.1`，模组包管理器会自动带上依赖。
-- 同机混装已确认有风险：本机装了 CombatPanel 的，请把 HawCore 与 CombatPanel 同步更新，不要保留早于 1.19.99 的旧面板，以免它仍单独采集和发包；本机本轮医疗零次显示需面板 1.19.101 + 核心 ≥ 1.3.24，本轮推荐 HawCore 1.3.28 配 CombatPanel 1.19.101；旧版面板 1.19.99 可在 HawCore 1.3.28 下继续使用。CombatPanel 只负责本机界面，不装面板、只装同一版本的 HawCore 也能共享，队友不需要为了共享安装面板。
+- 同机混装已确认有风险：本机装了 CombatPanel 的，请把 HawCore 与 CombatPanel 同步更新，不要保留早于 1.19.99 的旧面板，以免它仍单独采集和发包；本机本轮医疗零次显示需面板 1.19.101 + 核心 ≥ 1.3.24，本轮推荐 HawCore 1.3.29 配 CombatPanel 1.19.101；旧版面板 1.19.99 可在 HawCore 1.3.28 下继续使用。CombatPanel 只负责本机界面，不装面板、只装同一版本的 HawCore 也能共享，队友不需要为了共享安装面板。
 - 手动安装时把包内 `BepInEx/plugins/HawCore/` 整个目录原样放进 GTFO 的同一路径。
 - 内置模组全部编译在单一的 `HawCore.dll` 内，包内不附带任何独立模组 DLL。
 - 插件包成员固定为 `manifest.json`、`README.md`、`CHANGELOG.md`、`icon.png`、`BepInEx/plugins/HawCore/HawCore.dll`，以及随 `EquipmentTimers` 1.1.25 一同运行的 `BepInEx/plugins/HawCore/Assets/Audio/ready-sounds.json` 与同目录 `README.txt`。这两个音频映射文件必须与 `HawCore.dll` 同级放在 `Assets/Audio/`，供装备计时器在插件目录解析就绪提示音映射表，配置文件里 `使用自定义提示音映射` 默认开启，映射表缺失时回退默认就绪音。
@@ -77,7 +77,7 @@ GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawCho
 
 ## 接入约定
 
-- CombatPanel 1.19.99 起在编译期引用 `HawCore.dll` 的共享统计类型，并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.17`；旧版面板仍通过反射读取 `HawCore.HawCorePlugin.Current` 与 `.Service`，并继续走原有的单独采集和发包路径，所以本机装了面板时请把它和核心一起更新到 1.19.99，不要同机混装。HawCore 未安装或注册被拒时只记录一条降级日志并继续走既有 v8 路径。CombatPanel 1.19.100 起需要 HawCore 1.3.20 及以上（联机补给计数），并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.20`；CombatPanel 1.19.101 起需要 HawCore 1.3.24 及以上（本机本轮医疗零次显示需面板 1.19.101 + 核心 ≥ 1.3.24，本轮推荐 HawCore 1.3.28），并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.24`；HawCore 1.3.28 仍兼容旧版 CombatPanel 1.19.99。
+- CombatPanel 1.19.99 起在编译期引用 `HawCore.dll` 的共享统计类型，并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.17`；旧版面板仍通过反射读取 `HawCore.HawCorePlugin.Current` 与 `.Service`，并继续走原有的单独采集和发包路径，所以本机装了面板时请把它和核心一起更新到 1.19.99，不要同机混装。HawCore 未安装或注册被拒时只记录一条降级日志并继续走既有 v8 路径。CombatPanel 1.19.100 起需要 HawCore 1.3.20 及以上（联机补给计数），并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.20`；CombatPanel 1.19.101 起需要 HawCore 1.3.24 及以上（本机本轮医疗零次显示需面板 1.19.101 + 核心 ≥ 1.3.24，本轮推荐 HawCore 1.3.29），并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.24`；HawCore 1.3.28 仍兼容旧版 CombatPanel 1.19.99。
 - 外部模组可通过 `HawSettings.Register(...)` 注册自己的设置页入口，配置同样落在 `GTFO_HawCore` 目录，并自动获得中文「模组设置」中的可编辑项；如需把编辑入口联排到模组行，可注册同分类、Id 为“模块 ID + `.editor`”的自定义入口。
 
 ## 兼容与来源

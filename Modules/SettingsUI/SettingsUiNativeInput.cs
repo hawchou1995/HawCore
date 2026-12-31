@@ -115,6 +115,8 @@ public sealed partial class SettingsUiBehaviour
         }
 
         nativeFrame = frame;
+        // 前台子窗口拥有输入（含刚关闭的这一帧）：父页不采样、不结算点击，等子窗口释放后重新采样。
+        if (ChildWindow.BlocksParentInput(frame)) return;
         nativeCursor = SampleNativeCursor(current);
 
         if (havePress)
@@ -302,7 +304,7 @@ public sealed partial class SettingsUiBehaviour
     [HideFromIl2Cpp]
     internal bool ShouldIsolateNativeKeyboard()
     {
-        if (!initialized || !open) return false;
+        if (!initialized || !open || ChildWindow.BlocksParentInput(Time.frameCount)) return false;
         var settings = SettingsUiEntry.Page ?? pendingPage;
         if (settings == null || settings.WasCollected) return false;
         bool pageActive = PageActive(settings);

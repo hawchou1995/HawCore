@@ -12,9 +12,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefaultItemExcludes>$(DefaultItemExcludes);Embedded/**;backups/**;artifacts/**;reports/**</DefaultItemExcludes>
-    <Version>1.3.28</Version>
-    <AssemblyVersion>1.3.28.0</AssemblyVersion>
-    <FileVersion>1.3.28.0</FileVersion>
+    <Version>1.3.29</Version>
+    <AssemblyVersion>1.3.29.0</AssemblyVersion>
+    <FileVersion>1.3.29.0</FileVersion>
     <GTFO_DIR Condition="'$(GTFO_DIR)' == ''">C:\Program Files (x86)\Steam\steamapps\common\GTFO</GTFO_DIR>
     <!-- Embedded/ 下的内置源目录由 Modules/*/*.targets 显式链接，避免 SDK 默认 glob 重复包含。 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

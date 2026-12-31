@@ -75,6 +75,14 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     private readonly List<SettingsUiItem> items = new();
     private List<SettingsUiModuleView> modules = new();
     private List<SettingsUiCategory> categories = new();
+    private SettingsUiChildWindowHost childWindow = new();
+
+    // 仅供托管代码使用的内部子窗口状态；方法级 [HideFromIl2Cpp] 使其不进入 il2cpp 组件注册面。
+    private SettingsUiChildWindowHost ChildWindow
+    {
+        [HideFromIl2Cpp]
+        get => childWindow ??= new SettingsUiChildWindowHost();
+    }
 
     private bool initialized;
     private bool open;
@@ -134,6 +142,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     internal void Shutdown()
     {
         try { CloseModal(true); } catch (Exception) { }
+        try { ChildWindow.Reset(); } catch (Exception) { }
         try { SettingsUiEntry.Shutdown(); } catch (Exception) { }
         if (ReferenceEquals(SettingsUiRuntime.Instance, this)) SettingsUiRuntime.Instance = null;
         initialized = false;
@@ -216,6 +225,8 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                 return;
             }
             SettingsUiEntry.BlockNativeInput(current);
+            if (SyncChildWindow()) return;
+            if (ChildWindow.BlocksParentInput(Time.frameCount)) return;
             DriveNativeInput(current);
             if (Time.unscaledTime >= nextRefreshAt)
             {
@@ -234,6 +245,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     private void OpenModal(CM_PageSettings page)
     {
         if (open) return;
+        ChildWindow.Reset();
         nav.Open();
         editor.Cancel();
         CloseDropdown();
@@ -255,6 +267,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
     private void CloseModal(bool restoreInput)
     {
         EndImeSession();
+        try { ChildWindow.CloseChild(); } catch (Exception) { }
         if (!open) return;
         open = false;
         openRequested = false;
@@ -368,6 +381,9 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         if (!open) return;
         try
         {
+            // 前台子窗口打开期间或刚关闭的这一帧，父页既不绘制也不处理事件：不盖住子窗口、避免 Esc/点击穿透。
+            if (SyncChildWindow()) return;
+            if (ChildWindow.BlocksParentInput(Time.frameCount)) return;
             int oldDepth = GUI.depth;
             GUI.depth = -100;
             HandleEvent();
@@ -377,6 +393,23 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
         {
             try { CloseModal(true); } catch (Exception) { }
         }
+    }
+
+    // 每帧核对可选前台子窗口状态；由打开变关闭的那一帧复位父页输入并保留按压归属，防止关闭点击/Esc 穿透。
+    [HideFromIl2Cpp]
+    private bool SyncChildWindow()
+    {
+        var result = ChildWindow.Sync(Time.frameCount);
+        if (result == SettingsUiChildWindowHost.SyncResult.JustClosed) ApplyChildWindowClosed(Time.realtimeSinceStartup);
+        return ChildWindow.Foreground;
+    }
+
+    // 子窗口关闭当帧：清掉父页待结算点击与按压边沿，并沿用原关闭归属让同一按压在松开前仍被吞掉。
+    [HideFromIl2Cpp]
+    private void ApplyChildWindowClosed(double now)
+    {
+        ResetNativeInput(false);
+        nativeOwner.Arm(now);
     }
 
     [HideFromIl2Cpp]
@@ -734,8 +767,15 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                 editor.StartKeyCapture();
                 return;
             case SettingsUiItemKind.CustomEntry:
+            {
+                if (SettingsUiChildWindowHost.Supports(item.CustomEntry))
+                {
+                    InvokeChildWindowEntry(item.CustomEntry!);
+                    return;
+                }
                 InvokeCustomEntry(item.CustomEntry, () => CloseModal(true));
                 return;
+            }
             case SettingsUiItemKind.ProfileRoot:
             case SettingsUiItemKind.ProfileRow:
             case SettingsUiItemKind.ProfileInput:
@@ -745,6 +785,18 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
                 ProfileActivate(item);
                 return;
         }
+    }
+
+    // 带可选前台子窗口的入口：不关闭设置面板；回调成功后只有子窗口实际报告在前台才暂停父页输入/绘制。
+    [HideFromIl2Cpp]
+    private void InvokeChildWindowEntry(SettingsUiCustomEntry entry)
+    {
+        if (!ChildWindow.Launch(entry)) return;
+        pendingClick = false;
+        draggingScroll = false;
+        ResetTextDrag();
+        nativePress.Reset();
+        nativeDown = false;
     }
 
     // 入口回调：先执行面板关闭（恢复原生输入与光标），再执行外部回调；异常隔离并记入 HawSettings.Errors。
@@ -1224,6 +1276,7 @@ public sealed partial class SettingsUiBehaviour : MonoBehaviour
 
     private void OnDestroy()
     {
+        try { ChildWindow.CloseChild(); } catch (Exception) { }
         EndImeSession();
         if (ownsReadableFont && readableFont != null) Destroy(readableFont);
         readableFont = null;
