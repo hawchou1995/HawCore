@@ -84,6 +84,8 @@ internal static class SupplyTracker
     private static readonly HostAmmoDeliveryLedger HostDeliveries = new HostAmmoDeliveryLedger();
     private static readonly LocalMedicalLedger LocalMedical = new LocalMedicalLedger();
     private static readonly HostMedicalNegative HostNegative = new HostMedicalNegative();
+    // 1.3.30: the host's own native whole-run medical ledger, per beneficiary, independent of peer kind7.
+    private static readonly HostMedicalLedger HostMedical = new HostMedicalLedger();
     private static bool _medicalHooksComplete;
     private static bool _hostAmmoBindingChecked;
     // 1.19.20: the slotted roster's lookups, read on the main thread once per in-level frame. The buffer is cleared
@@ -111,7 +113,7 @@ internal static class SupplyTracker
     // machine identified as a health pack on that player's own (synced) resource-pack slot. The heals from that
     // player pay into it; `MedicalPackEvidence` holds the rule and the bounds, and pays through `Credit`, which is
     // the same write the native bracket uses. A heal on its own is never a pack.
-    private static readonly MedicalPackEvidence Remote = new MedicalPackEvidence(Credit, CandidateFor);
+    private static readonly MedicalPackEvidence Remote = new MedicalPackEvidence(Credit, CandidateFor, HostMedical);
 
     [ThreadStatic] private static AmmoScope _ammo;
     // 1.19.75 closure: one bracket per thread, holding only the gives this thread is really inside. Frames are
@@ -273,6 +275,7 @@ internal static class SupplyTracker
             // result (Applied, Empty, Invalid) before the legacy medical-coverage branch returns.
             LocalApplicationRole role = ApplicationRole(result);
             LocalMedical.Record(result, role);
+            RecordHostMedicalApplication(result, role);
             NoteHostNegativeApplication(result);
             if (result.Outcome != PackApplyOutcome.Applied)
             {
@@ -300,7 +303,7 @@ internal static class SupplyTracker
                 + ", intendedRel=" + result.IntendedRel.ToString("0.####")
                 + "; the pack's user is credited nothing and each receiver's own row gets one pack.");
         }
-        catch (Exception captureError) { LocalMedical.NoteGap(0UL); HostNegative.NoteUnattributed(); Note("pack-apply-end", "pack application result skipped: " + captureError.Message); }
+        catch (Exception captureError) { LocalMedical.NoteGap(0UL); HostNegative.NoteUnattributed(); HostMedical.NoteGlobalGap(); Note("pack-apply-end", "pack application result skipped: " + captureError.Message); }
     }
 
     // 1.19.20: the actual role of the player that opened this local bracket. Only this machine's own player or a
@@ -359,6 +362,26 @@ internal static class SupplyTracker
             if (!any) HostNegative.NoteUnattributed();
         }
         catch (Exception) { HostNegative.NoteUnattributed(); }
+    }
+
+    // 1.3.30: one bracketed native application counted once per receiver on the host's own ledger (dedup by the
+    // bracket serial). Valid only for this machine's own player or a bot the host simulates; an applied bracket
+    // of another identity, or one whose gives were unobserved/mismatched, withdraws the whole-run proof.
+    private static void RecordHostMedicalApplication(PackApplyResult result, LocalApplicationRole role)
+    {
+        try
+        {
+            if (result.Unobserved > 0 || result.Mismatches > 0) HostMedical.NoteGlobalGap();
+            if (result.Outcome == PackApplyOutcome.Invalid) { HostMedical.NoteGlobalGap(); return; }
+            if (result.Outcome != PackApplyOutcome.Applied) return;
+            if (role != LocalApplicationRole.LocalPlayer && role != LocalApplicationRole.SimulatedBot)
+            {
+                HostMedical.NoteGlobalGap();
+                return;
+            }
+            HostMedical.NoteApplied(result.PackId, result.Receivers);
+        }
+        catch (Exception) { HostMedical.NoteGlobalGap(); }
     }
 
     // 1.19.77: hand one proven application to the receipt ledger, so the receiving machines can write their own rows. A
@@ -782,7 +805,15 @@ internal static class SupplyTracker
             SNet_Player receiver = change.Receiver;
             // A heal whose source is not a player - a resource locker, regeneration, a revive, another mod's
             // trickle - names nobody who could have opened a pack.
-            if (!change.SourceIsPlayer || giver == null || receiver == null) return false;
+            // Ordinary direct treatment (not giver-sourced) is never guessed as a pack and needs no
+            // host-ledger withdrawal; a giver-sourced heal whose receiver could not be named could have been
+            // an unseen pack for anybody, so the host-native proof is withdrawn instead of staying whole.
+            if (!change.SourceIsPlayer) return false;
+            if (giver == null || receiver == null)
+            {
+                HostMedical.NoteRefusedHeal(receiver != null ? receiver.Lookup : 0UL);
+                return false;
+            }
             // 1.19.73 fix (closure review): this path belongs to the HOST, and only to the host. On a client
             // `ShouldTrack` already holds only that client's own row, so the one heal this path could ever hand on
             // there is a remote player's pack given to this machine's own seat - a pack 1.19.72 scored from the native
@@ -791,12 +822,29 @@ internal static class SupplyTracker
             if (!SNet.IsMaster) return false;
             // The pack this machine opened itself: its own seat, or a bot it simulates. `PackApplicationPatches`
             // brackets both and `EndApply` is that count; the replicated heal must never add a second one beside it.
-            if (giver.IsLocal || (SNet.IsMaster && giver.IsBot)) return false;
-            if (Packs.Current != null) return false;
+            if (giver.IsLocal || giver.IsBot)
+            {
+                if (Packs.Current == null) HostMedical.NoteRefusedHeal(receiver.Lookup);
+                return false;
+            }
+            if (Packs.Current != null)
+            {
+                HostMedical.NoteRefusedHeal(receiver.Lookup);
+                return false;
+            }
             // Only a row this machine publishes is written: the host publishes every slotted player, a client itself.
-            if (!CombatTracker.ShouldTrack(receiver)) return false;
-            // A pack opened on a full player moved nothing and benefited nobody, exactly like a full ammo pack.
-            if (!double.IsFinite(use.Effective) || !(use.Effective > 0)) return false;
+            if (!CombatTracker.ShouldTrack(receiver))
+            {
+                HostMedical.NoteRefusedHeal(receiver.Lookup);
+                return false;
+            }
+            // A pack opened on a full player moved nothing and benefited nobody: never guessed as a pack, yet
+            // the unbracketed giver-sourced heal still withdraws the receiver's host-native proof (P1).
+            if (!double.IsFinite(use.Effective) || !(use.Effective > 0))
+            {
+                HostMedical.NoteRefusedHeal(receiver.Lookup);
+                return false;
+            }
             // The row the credit may land on, resolved exactly as the bracket resolves its receivers.
             PackPlayers[receiver.Lookup] = receiver;
             // Read that player's pack again at the heal edge: the ammo-storage sync and this heal travel as separate
@@ -822,6 +870,7 @@ internal static class SupplyTracker
         }
         catch (Exception error)
         {
+            HostMedical.NoteRefusedHeal(change != null && change.Receiver != null ? change.Receiver.Lookup : 0UL);
             Note("pack-remote-note", "the replicated pack was skipped: " + error.Message);
             return false;
         }
@@ -1004,6 +1053,33 @@ internal static class SupplyTracker
         catch (Exception error) { Note("pack-remote-settle", "the pack maturity flush was skipped: " + error.Message); }
     }
 
+    // 1.3.30 fix (P2): the settlement boundary flush. Called once from the freeze edge before any ledger
+    // freezes, so a single-candidate charge+heal from the last fraction of a second is counted exactly once
+    // instead of being dropped by the later HostMedical.Freeze. A conflict or an unpaired heal is reported
+    // through the same host-ledger paths as a normal expiry; a failure withdraws the host-native proof.
+    private static void SettleRemotePacksAtBoundary()
+    {
+        try
+        {
+            double now = Now();
+            long packs = Remote.Packs, conflicts = Remote.Conflicts, unpaired = Remote.Unpaired, unmatched = Remote.Unmatched;
+            Remote.SettleBoundary(now);
+            if (Remote.Packs != packs)
+                Note("pack-remote-boundary-credited", "the settlement boundary closed a health-pack charge that was spent on another machine with exactly one receiver: that row is credited one pack (packs=" + Remote.Packs + "), and a repeated flush cannot count it again.");
+            if (Remote.Conflicts != conflicts)
+                Note("pack-remote-boundary-conflict", "the settlement boundary closed a health-pack charge with more than one candidate receiver, so it is dropped instead of guessed and both candidates lose coverage (conflicts=" + Remote.Conflicts + ").");
+            if (Remote.Unpaired != unpaired)
+                Note("pack-remote-boundary-unpaired", "the settlement boundary closed a health-pack charge with no beneficiary this machine saw: nothing is claimed from it and the host-native medical proof is withdrawn (unpaired=" + Remote.Unpaired + ").");
+            if (Remote.Unmatched != unmatched)
+                Note("pack-remote-boundary-unmatched", "a giver-sourced heal still waiting for its charge at the settlement boundary expired and is never paid by a later pack (unmatched=" + Remote.Unmatched + ").");
+        }
+        catch (Exception error)
+        {
+            HostMedical.NoteGlobalGap();
+            Note("pack-remote-boundary", "the settlement boundary flush was skipped: " + error.Message + "; the host-native medical proof is withdrawn instead of claiming an unfrozen count.");
+        }
+    }
+
     // ---- 1.19.74: the medical column's coverage ---------------------------------------------------------
     //
     // `MedicalCoverage` decides whether a row's medical figure is a complete count, and its rule - with the run's own
@@ -1047,6 +1123,7 @@ internal static class SupplyTracker
         HostDeliveries.Begin(isMaster, fromGenerating);
         LocalMedical.Begin(isMaster, fromGenerating);
         HostNegative.Begin(isMaster, fromGenerating);
+        HostMedical.Begin(isMaster, fromGenerating);
         VerifyAmmoToolHooks();
     }
 
@@ -1058,6 +1135,7 @@ internal static class SupplyTracker
         HostDeliveries.Reset();
         LocalMedical.Reset();
         HostNegative.Reset();
+        HostMedical.Reset();
         RosterPlayers.Clear();
         _medicalHooksComplete = false;
         _hostAmmoBindingChecked = false;
@@ -1081,6 +1159,7 @@ internal static class SupplyTracker
             LocalSupply.NoteRoster(false, false, null);
             HostDeliveries.NoteRoster(false, false, null);
             HostNegative.NoteRoster(false, false, null);
+            HostMedical.NoteRoster(false, false, null);
             return;
         }
         int named = 0;
@@ -1110,6 +1189,7 @@ internal static class SupplyTracker
         LocalSupply.NoteRoster(true, unknown, RosterLookups);
         HostDeliveries.NoteRoster(true, unknown, RosterLookups);
         HostNegative.NoteRoster(true, unknown, RosterLookups);
+        HostMedical.NoteRoster(true, unknown, RosterLookups);
     }
 
     internal static MedicalCoverageFacts CoverageFacts()
@@ -1128,6 +1208,7 @@ internal static class SupplyTracker
                 HostDeliveries.NoteFrame(master);
                 LocalMedical.NoteFrame(master);
                 HostNegative.NoteFrame(master);
+                HostMedical.NoteFrame(master);
                 ReadRosterEvidence();
                 if (master && Anchor.Anchored && !_hostAmmoBindingChecked) VerifyHostAmmoBinding();
             }
@@ -1141,6 +1222,7 @@ internal static class SupplyTracker
             HostDeliveries.NoteGlobalGap();
             LocalMedical.NoteGap(0UL);
             HostNegative.NoteUnattributed();
+            HostMedical.NoteGlobalGap();
             Note("pack-coverage-read", "the medical coverage facts could not be read on this frame: " + error.Message
                 + "; the roster read is counted as a gap and the authority is not claimed, so every row this machine did not credit keeps its `?` for the rest of the run.");
             master = false;
@@ -1157,11 +1239,15 @@ internal static class SupplyTracker
             Packs.UnbracketedGives);
         if (!Anchor.Frozen && IsSettlementState())
         {
+            // 1.3.30 fix (P2): decide every still-open remote pack window at the settlement boundary before
+            // the answer is frozen; an unpaired/conflicting window stays unclaimed and withdraws coverage.
+            SettleRemotePacksAtBoundary();
             Anchor.Freeze(facts);
             LocalSupply.Freeze();
             HostDeliveries.Freeze();
             LocalMedical.Freeze();
             HostNegative.Freeze();
+            HostMedical.Freeze();
         }
         return Anchor.Frozen ? Anchor.Settled : facts;
     }
@@ -1221,6 +1307,7 @@ internal static class SupplyTracker
             HostDeliveries.NoteGlobalGap();
             LocalMedical.NoteGap(0UL);
             HostNegative.NoteUnattributed();
+            HostMedical.NoteGlobalGap();
             Note("pack-coverage-refresh", "the medical coverage refresh was skipped: " + error.Message + "; every row this machine did not credit itself keeps its `?`.");
             return;
         }
@@ -1255,6 +1342,8 @@ internal static class SupplyTracker
             && PackApplicationPatches.HumanApplyInstalled && PackApplicationPatches.BotApplyInstalled
             && PackApplicationPatches.HealthGiveInstalled;
         HostNegative.NoteHooks(_medicalHooksComplete);
+        // The host-native medical ledger also needs the ammo-storage sync hook (remote charges) installed.
+        HostMedical.NoteHooks(_medicalHooksComplete && PackChargePatches.Installed);
         Note("ammo-hooks", "local ammo/tool capture hooks verified at the run edge: slots=" + slots
             + "; complete=" + AmmoToolProof.HooksComplete + "; checked once for this run.");
     }
@@ -1496,9 +1585,42 @@ internal static class SupplyTracker
             bool master = SNet.IsMaster;
             bool known = RosterPlayer(receiver, out SNet_Player owner);
             bool inSlot = known && owner.IsInSlot;
-            return HostNegative.CanConfirm(receiver, inSlot, master);
+            // 1.3.30 fix (P1): a determined host-native conflict/uncertainty may not be re-confirmed as zero
+            // by HostNegative alone.
+            return HostNegative.CanConfirm(receiver, inSlot, master) && !HostMedical.Uncertain(receiver);
         }
         catch (Exception) { HostNegative.NoteUnattributed(); return false; }
+    }
+
+    // 1.3.30: the host's native whole-run medical count and coverage for one beneficiary. Reads cached per-run
+    // state only; nothing here reflects or allocates on the frame path once the ledger exists.
+    internal static uint HostNativeMedicalCount(ulong receiver)
+    {
+        if (receiver == 0UL) return 0U;
+        try { return HostMedical.Count(receiver); }
+        catch (Exception) { HostMedical.NoteGlobalGap(); return 0U; }
+    }
+
+    internal static bool HostNativeMedicalCovered(ulong receiver)
+    {
+        if (receiver == 0UL) return false;
+        try
+        {
+            bool master = SNet.IsMaster;
+            bool known = RosterPlayer(receiver, out SNet_Player owner);
+            bool inSlot = known && owner.IsInSlot;
+            return HostMedical.Covered(receiver, inSlot, master);
+        }
+        catch (Exception) { HostMedical.NoteGlobalGap(); return false; }
+    }
+
+    // 1.3.30 fix (P1): whether the host-native ledger holds a determined uncertainty for one beneficiary
+    // (a two-candidate charge, an unpaired charge, an unreadable remote pack, a refused/unmatched heal).
+    internal static bool HostNativeMedicalUncertain(ulong receiver)
+    {
+        if (receiver == 0UL) return true;
+        try { return HostMedical.Uncertain(receiver); }
+        catch (Exception) { HostMedical.NoteGlobalGap(); return true; }
     }
 
     private static void Record(SNet_Player giver, SupplyUse use, string kind)

@@ -196,6 +196,9 @@ internal sealed partial class SquadExchange
     private Func<ulong, byte> _supplyLocalMask;
     private Func<ulong, long> _supplyLocalMedical;
     private Func<ulong, bool> _supplyHostNone;
+    private Func<ulong, uint> _supplyHostMedicalCount;
+    private Func<ulong, bool> _supplyHostMedicalCovered;
+    private Func<ulong, bool> _supplyHostMedicalUncertain;
     private bool _supplyConfigured;
     // Strictly monotonic for the process lifetime: a chain's revision is compared inside the receiver's
     // ledger, which may survive a sender-side reset, so it is never rewound.
@@ -233,6 +236,10 @@ internal sealed partial class SquadExchange
     private readonly ulong[] _supplyDiagOwner = new ulong[MaxSupplyDiagSeats];
     private readonly uint[] _supplyDiagRun = new uint[MaxSupplyDiagSeats];
     private readonly byte[] _supplyDiagStage = new byte[MaxSupplyDiagSeats];
+    // Bounded per-seat reason latch: the last refusal code reported for each owner in this run.
+    private readonly ulong[] _supplyReasonOwner = new ulong[MaxSupplyDiagSeats];
+    private readonly uint[] _supplyReasonRun = new uint[MaxSupplyDiagSeats];
+    private readonly byte[] _supplyReasonCode = new byte[MaxSupplyDiagSeats];
     private readonly ulong[] _supplyOwnerScratch = new ulong[MaxSupplyTrackedOwners];
     private readonly byte[] _supplyKnownScratch = new byte[MaxSupplyTrackedOwners];
     private readonly byte[] _supplyWithdrawnScratch = new byte[MaxSupplyTrackedOwners];
@@ -2040,11 +2047,21 @@ internal sealed partial class SquadExchange
     // the exchange keeps the pre-1.19.100 behaviour exactly: no kind7 packet is emitted and Project never
     // writes the supply view, so old headless tests and old pure callers are untouched.
     internal void ConfigureSupplyEvidence(Func<ulong, byte> localMask, Func<ulong, long> localMedical, Func<ulong, bool> hostNone)
+        => ConfigureSupplyEvidence(localMask, localMedical, hostNone, null, null, null);
+
+    // 1.3.30: the host's native whole-run medical witness (count + coverage per beneficiary) is configured
+    // beside the old capture delegates. A caller that never sets them keeps Query.HostMedicalCovered=false.
+    internal void ConfigureSupplyEvidence(Func<ulong, byte> localMask, Func<ulong, long> localMedical, Func<ulong, bool> hostNone,
+        Func<ulong, uint> hostMedicalCount, Func<ulong, bool> hostMedicalCovered, Func<ulong, bool> hostMedicalUncertain = null)
     {
         _supplyLocalMask = localMask;
         _supplyLocalMedical = localMedical;
         _supplyHostNone = hostNone;
-        _supplyConfigured = localMask != null || localMedical != null || hostNone != null;
+        _supplyHostMedicalCount = hostMedicalCount;
+        _supplyHostMedicalCovered = hostMedicalCovered;
+        _supplyHostMedicalUncertain = hostMedicalUncertain;
+        _supplyConfigured = localMask != null || localMedical != null || hostNone != null
+            || hostMedicalCount != null || hostMedicalCovered != null || hostMedicalUncertain != null;
     }
 
     private int CaptureSupplyChanges()
@@ -2115,6 +2132,58 @@ internal sealed partial class SquadExchange
         catch (Exception) { }
     }
 
+    // 1.3.30: one bounded line per seat and run whenever the reason the medical bit is withheld changes, so a
+    // later log can tell a missing participant (giver) from a higher witness, a host-native gap or an
+    // incomplete run without carrying any lookup or name. Goes to the supply sink, never the capped channel.
+    private void ReportSupplyReason(string phase, ulong owner, in SupplyEvidenceLedger.Result resolved)
+    {
+        Action<string> sink = SupplyDiagnostic;
+        if (sink == null || owner == 0UL || resolved.Refused == 0) return;
+        int slot = -1, free = -1;
+        for (int index = 0; index < MaxSupplyDiagSeats; index++)
+        {
+            if (_supplyReasonOwner[index] == owner) { slot = index; break; }
+            if (free < 0 && _supplyReasonOwner[index] == 0UL) free = index;
+        }
+        if (slot < 0)
+        {
+            slot = free >= 0 ? free : 0;
+            _supplyReasonOwner[slot] = owner;
+            _supplyReasonRun[slot] = 0U;
+            _supplyReasonCode[slot] = 0;
+        }
+        if (_supplyReasonRun[slot] != _generation)
+        {
+            _supplyReasonRun[slot] = _generation;
+            _supplyReasonCode[slot] = 0;
+        }
+        if (_supplyReasonCode[slot] == resolved.Refused) return;
+        _supplyReasonCode[slot] = resolved.Refused;
+        int seat = 0;
+        if (TryPeer(owner, out SquadPeer peer)) seat = peer.Slot + 1;
+        try
+        {
+            sink("[DIAG] squad sync supply evidence: run=" + _generation + "; seat=" + seat + "; phase=" + phase
+                + "; medical=withheld; code=" + DescribeSupplyRefused(resolved.Refused)
+                + "; known=" + resolved.Known + "; withdrawn=" + resolved.Withdrawn + ";");
+        }
+        catch (Exception) { }
+    }
+
+    private static string DescribeSupplyRefused(byte refused)
+    {
+        if (refused == 0) return "none";
+        var parts = new System.Collections.Generic.List<string>(4);
+        if ((refused & SupplyEvidenceLedger.RefuseIncomplete) != 0) parts.Add("incomplete-run");
+        if ((refused & SupplyEvidenceLedger.RefuseRoster) != 0) parts.Add("roster");
+        if ((refused & SupplyEvidenceLedger.RefuseGiver) != 0) parts.Add("giver-missing");
+        if ((refused & SupplyEvidenceLedger.RefuseLocalGiver) != 0) parts.Add("local-giver");
+        if ((refused & SupplyEvidenceLedger.RefuseHigherWitness) != 0) parts.Add("higher-witness");
+        if ((refused & SupplyEvidenceLedger.RefuseHostGap) != 0) parts.Add("host-native-gap");
+        if ((refused & SupplyEvidenceLedger.RefuseHostMismatch) != 0) parts.Add("host-native-mismatch");
+        return string.Join("+", parts);
+    }
+
     private void ResetSupplyLifecycle()
     {
         _supplyEvidence.Clear();
@@ -2130,6 +2199,9 @@ internal sealed partial class SquadExchange
         Array.Clear(_supplyDiagOwner, 0, _supplyDiagOwner.Length);
         Array.Clear(_supplyDiagRun, 0, _supplyDiagRun.Length);
         Array.Clear(_supplyDiagStage, 0, _supplyDiagStage.Length);
+        Array.Clear(_supplyReasonOwner, 0, _supplyReasonOwner.Length);
+        Array.Clear(_supplyReasonRun, 0, _supplyReasonRun.Length);
+        Array.Clear(_supplyReasonCode, 0, _supplyReasonCode.Length);
         _supplyHostChanged = false;
     }
 
@@ -2349,7 +2421,7 @@ internal sealed partial class SquadExchange
         byte knownBefore = _supplyEvidence.KnownOf(evidence.Owner);
         byte withdrawnBefore = _supplyEvidence.WithdrawnOf(evidence.Owner);
         byte cleanupBefore = _supplyEvidence.CleanupOf(evidence.Owner);
-        if (!_supplyEvidence.Accept(sender, report))
+        if (!_supplyEvidence.Accept(sender, report, generation))
             return Refuse("supply evidence", "a report this machine already holds at least as new, a regressed or a contradictory block", sender, generation);
         byte knownAfter = _supplyEvidence.KnownOf(evidence.Owner);
         byte withdrawnAfter = _supplyEvidence.WithdrawnOf(evidence.Owner);
@@ -2529,6 +2601,7 @@ internal sealed partial class SquadExchange
         merged.Impact.HostMedicalObservedLowerBound = localMedical;
         var query = BuildSupplyQuery(merged, owner, _local, true, out _, out _);
         var resolved = _supplyEvidence.Project(query);
+        ReportSupplyReason("host-summary", owner, resolved);
         bool present = resolved.Known != 0 || resolved.Ammo != 0U || resolved.Tool != 0U || resolved.Medical != 0U;
         EmitSupplyEvidence(SupplyEvidence.FlagHostAggregate, owner, present, resolved.Known, resolved.Ammo, resolved.Tool,
             resolved.Medical, now, sends);
@@ -2589,6 +2662,9 @@ internal sealed partial class SquadExchange
         query.LocalGiverMedical = SupplyClamp(giverCount);
         query.LocalGiverCovered = (mask & 4) != 0;
         query.HostCanConfirmNoMedical = localIsAuthority && _supplyHostNone != null && _supplyHostNone(owner);
+        query.HostMedicalCount = localIsAuthority && _supplyHostMedicalCount != null ? _supplyHostMedicalCount(owner) : 0U;
+        query.HostMedicalCovered = localIsAuthority && _supplyHostMedicalCovered != null && _supplyHostMedicalCovered(owner);
+        query.HostMedicalUncertain = localIsAuthority && _supplyHostMedicalUncertain != null && _supplyHostMedicalUncertain(owner);
         return query;
     }
 
@@ -2596,10 +2672,12 @@ internal sealed partial class SquadExchange
     {
         if (row == null || row.Lookup == 0UL) return;
         var query = BuildSupplyQuery(row, row.Lookup, self, localIsAuthority, out byte mask, out long giverCount);
-        bool newEvidence = _supplyEvidence.ChainCount > 0 || mask != 0 || giverCount > 0L || query.HostCanConfirmNoMedical;
+        bool newEvidence = _supplyEvidence.ChainCount > 0 || mask != 0 || giverCount > 0L || query.HostCanConfirmNoMedical
+            || query.HostMedicalCovered;
         if (newEvidence) _supplyViewLatched = true;
         if (!_supplyViewLatched) return;
         var resolved = _supplyEvidence.Project(query);
+        ReportSupplyReason("row", row.Lookup, resolved);
         row.Impact.SetSupplyView(resolved.Known, resolved.Ammo, resolved.Tool, resolved.Medical, resolved.Withdrawn,
             (byte)(_supplyEvidence.CleanupOf(row.Lookup) & ~resolved.Known & 7));
     }

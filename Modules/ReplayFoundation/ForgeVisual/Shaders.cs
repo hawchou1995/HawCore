@@ -274,9 +274,13 @@ public static class Shaders
 		return texture2D;
 	}
 
+	// Read-only: true only when every shader is already loaded and alive. Never triggers Load(),
+	// so callers can check availability without setting the one-shot _tried flag or loading a bundle.
+	internal static bool Loaded => Alive(_particle) && Alive(_marker) && Alive(_outline) && Alive(_procedural) && Alive(_toonForward) && Alive(_toonDeferred) && Alive(_toonOverlay) && Alive(_litCutout);
+
 	private static bool Load()
 	{
-		if (Alive(_particle) && Alive(_marker) && Alive(_outline) && Alive(_procedural) && Alive(_toonForward) && Alive(_toonDeferred) && Alive(_toonOverlay) && Alive(_litCutout))
+		if (Loaded)
 		{
 			return true;
 		}

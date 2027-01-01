@@ -17,20 +17,20 @@ internal sealed class CoreDriver : MonoBehaviour
 	private void Update()
 	{
 		bool landing = LandingTiming.Track(GameEventSources.State);
-		using (LandingTiming.Begin(landing, "frame-stamp"))
+		using (LandingTiming.Begin(landing, "frame-stamp", method: "Frame.Stamp"))
 			Frame.Stamp();
-		using (LandingTiming.Begin(landing, "start-playing"))
+		using (LandingTiming.Begin(landing, "start-playing", method: "StartPlayingCatchUp.Update"))
 			StartPlayingCatchUp.Update();
 		try
 		{
-			using (LandingTiming.Begin(landing, "net"))
+			using (LandingTiming.Begin(landing, "net", method: "Net.Node.Tick"))
 				Net.Node.Tick(Frame.UnscaledTime);
-			using (LandingTiming.Begin(landing, "solo-drop"))
+			using (LandingTiming.Begin(landing, "solo-drop", method: "SoloDrop.Tick"))
 				SoloDrop.Tick();
-			using (LandingTiming.Begin(landing, "enemy-zones"))
+			using (LandingTiming.Begin(landing, "enemy-zones", method: "Enemies.TickZones"))
 				Enemies.TickZones(Frame.GameTime);
 			if (GameEventSources.State == eGameStateName.Generating)
-				using (LandingTiming.Begin(true, "decal-prewarm"))
+				using (LandingTiming.Begin(true, "decal-prewarm", method: "HawReplayVisual.Decals.PrepareAhead"))
 					HawReplayVisual.Decals.PrepareAhead();
 			LandingWork.Tick();
 		}
@@ -40,7 +40,7 @@ internal sealed class CoreDriver : MonoBehaviour
 		}
 		try
 		{
-			using (LandingTiming.Begin(landing, "ui"))
+			using (LandingTiming.Begin(landing, "ui", method: "UIKitFrame.Update"))
 				UIKitFrame.Update();
 		}
 		catch (Exception error2)
@@ -49,7 +49,7 @@ internal sealed class CoreDriver : MonoBehaviour
 		}
 		try
 		{
-			using (LandingTiming.Begin(landing, "audio"))
+			using (LandingTiming.Begin(landing, "audio", method: "AudioDriver.Update"))
 				AudioDriver.Update();
 		}
 		catch (Exception error3)
@@ -58,14 +58,14 @@ internal sealed class CoreDriver : MonoBehaviour
 		}
 		try
 		{
-			using (LandingTiming.Begin(landing, "visual"))
+			using (LandingTiming.Begin(landing, "visual", method: "VisualFrame.Update"))
 				VisualFrame.Update();
 		}
 		catch (Exception error4)
 		{
 			Failed("visual", error4);
 		}
-		using (LandingTiming.Begin(landing, "frame-callbacks"))
+		using (LandingTiming.Begin(landing, "frame-callbacks", method: "Frame.Updates.Run"))
 			Frame.Updates.Run(landing);
 	}
 

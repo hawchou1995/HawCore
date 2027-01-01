@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using BepInEx;
@@ -161,6 +162,8 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
         foreach(var entry in axisSwitches) entry.SettingChanged+=OnWeight;
         // Offline registration/tests can inspect the module without creating any IL2CPP object.
         if(owner==null)return;
+        HawSettings.OnUnload(ReadableFontCache.Release);
+        PrewarmFont();
         driver=owner.AddComponent<WeaponCardSettingsDriver>();
         driver.Attach(this);
     }
@@ -175,11 +178,20 @@ internal sealed class WeaponCardSettingsRuntime : IDisposable
     private double[] ReadAxisWeights()=>axisEntries.Select(entry=>entry.Value).ToArray();
     private bool[] ReadAxisEnabled()=>axisSwitches.Select(entry=>entry.Value).ToArray();
 
+    private void PrewarmFont()
+    {
+        bool ok=ReadableFontCache.EnsurePrewarm(module.Active,out bool attempted,out string stage,out long ticks);
+        if(!attempted)return;
+        double ms=ticks*1000d/Stopwatch.Frequency;
+        try{log.LogInfo($"[WeaponCardDiag] stage=font-prewarm ok={(ok?1:0)} path={stage} ms={ms:0.00}");}catch{}
+    }
+
     internal void Drain()
     {
         if(Volatile.Read(ref disposed)!=0||Interlocked.Exchange(ref dirty,0)==0)return;
         try
         {
+            PrewarmFont();
             int observed=Volatile.Read(ref revision);
             double[] values=ReadAxisWeights();
             bool[] flags=ReadAxisEnabled();

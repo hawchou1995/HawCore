@@ -1310,6 +1310,9 @@ internal sealed class SupplyEvidenceLedger
 {
     public const byte KnownAmmo = 1, KnownTool = 2, KnownMedical = 4, KnownAll = 7;
     public const byte FlagSelfReport = 0, FlagHostSummary = 1, FlagMedicalGiver = 2;
+    // Result.Refused bits (diagnostics only): the conditions that withheld the exact medical bit.
+    public const byte RefuseIncomplete = 1, RefuseRoster = 2, RefuseGiver = 4, RefuseLocalGiver = 8,
+        RefuseHigherWitness = 16, RefuseHostGap = 32, RefuseHostMismatch = 64;
 
     // Same ceiling as `MedicalReceipt.MaxCount`: a bound on what one peer packet may cost, not a protocol limit.
     public const uint MaxCount = 4096;
@@ -1339,6 +1342,9 @@ internal sealed class SupplyEvidenceLedger
         public uint LocalGiverMedical;  // cumulative medical packs this machine applied to Owner
         public bool LocalGiverCovered;  // this machine's own contribution count is whole-run confirmed
         public bool HostCanConfirmNoMedical; // host only: host's independent proof that Owner received zero
+        public uint HostMedicalCount;   // host only: host-native whole-run medical packs received by Owner
+        public bool HostMedicalCovered; // host only: host-native whole-run proof for that count, zero included
+        public bool HostMedicalUncertain; // host only: a determined host-native conflict/gap exists for Owner
     }
 
     public struct Result
@@ -1346,6 +1352,7 @@ internal sealed class SupplyEvidenceLedger
         public uint Ammo, Tool, Medical;
         public byte Known;              // bit1/2/4: the count is the exact whole-run figure; clear with 0 means unknown
         public byte Withdrawn;          // display-only: known bits that were true and were explicitly withdrawn
+        public byte Refused;            // diagnostics only: why the medical bit is not exact (Refuse* bits)
     }
 
     private struct Chain
@@ -1367,6 +1374,18 @@ internal sealed class SupplyEvidenceLedger
     private readonly ulong[] _cleanupOwner = new ulong[MaxWithdrawnOwners];
     private readonly byte[] _cleanupMask = new byte[MaxWithdrawnOwners];
     private int _count;
+    // 1.3.30 fix (receiver-side review): bounded revision floor per (generation, sender, owner, flags).
+    // After a chain is dropped by a same-generation cleanup or host change, a delayed or reordered older
+    // packet must not re-create the chain and revive a withdrawn confirmation. Scoped per source and
+    // generation: revisions of two senders (or of two sender runs) are never compared, and Clear() (a new
+    // run) drops every floor.
+    private const int MaxFloors = 128;
+    private readonly uint[] _floorGeneration = new uint[MaxFloors];
+    private readonly ulong[] _floorSender = new ulong[MaxFloors];
+    private readonly ulong[] _floorOwner = new ulong[MaxFloors];
+    private readonly byte[] _floorFlags = new byte[MaxFloors];
+    private readonly uint[] _floorRevision = new uint[MaxFloors];
+    private int _floorNext;
 
     public int ChainCount => _count;
 
@@ -1397,6 +1416,22 @@ internal sealed class SupplyEvidenceLedger
     {
         Array.Clear(_withdrawnOwner, 0, _withdrawnOwner.Length);
         Array.Clear(_withdrawnMask, 0, _withdrawnMask.Length);
+    }
+
+    // A strictly newer whole-run confirmation of a bit lifts the display latch for that bit only. Called on
+    // accept of a whole-run report (self report / host summary) that carries the bit; a later withdrawal
+    // latches it again, and a giver channel never confirms the owner's row.
+    private void ClearWithdrawnBits(ulong owner, byte bits)
+    {
+        bits &= KnownAll;
+        if (owner == 0UL || bits == 0) return;
+        for (int i = 0; i < MaxWithdrawnOwners; i++)
+        {
+            if (_withdrawnOwner[i] != owner) continue;
+            _withdrawnMask[i] = (byte)(_withdrawnMask[i] & ~bits & KnownAll);
+            if (_withdrawnMask[i] == 0) _withdrawnOwner[i] = 0UL;
+            return;
+        }
     }
 
     private void LatchCleanup(ulong owner, byte bits)
@@ -1463,9 +1498,44 @@ internal sealed class SupplyEvidenceLedger
 
     // ---------------------------------------------------------------- inbound kind7 report
 
+    private bool FloorAllows(uint generation, ulong sender, ulong owner, byte flags, uint revision)
+    {
+        for (int i = 0; i < MaxFloors; i++)
+        {
+            if (_floorSender[i] != sender || _floorOwner[i] != owner || _floorFlags[i] != flags
+                || _floorGeneration[i] != generation) continue;
+            return revision > _floorRevision[i];
+        }
+        return true;
+    }
+
+    private void NoteFloor(uint generation, ulong sender, ulong owner, byte flags, uint revision)
+    {
+        int empty = -1;
+        for (int i = 0; i < MaxFloors; i++)
+        {
+            bool same = _floorSender[i] == sender && _floorOwner[i] == owner && _floorFlags[i] == flags
+                && _floorGeneration[i] == generation;
+            if (same)
+            {
+                if (revision > _floorRevision[i]) _floorRevision[i] = revision;
+                return;
+            }
+            if (empty < 0 && _floorSender[i] == 0UL) empty = i;
+        }
+        int slot = empty >= 0 ? empty : _floorNext;
+        _floorNext = (slot + 1) % MaxFloors;
+        _floorSender[slot] = sender;
+        _floorOwner[slot] = owner;
+        _floorFlags[slot] = flags;
+        _floorGeneration[slot] = generation;
+        _floorRevision[slot] = revision;
+    }
+
     // `sender` is the verified player lookup of the machine that sent the kind7 block; `report.Flags`
-    // says which role it speaks in.
-    public bool Accept(ulong sender, in Report report)
+    // says which role it speaks in. `generation` is the sender's run the outer door already matched; it
+    // only scopes the revision floor, so a restarted peer at a new generation is never blocked by old runs.
+    public bool Accept(ulong sender, in Report report, uint generation = 0U)
     {
         if (sender == 0UL || report.Owner == 0UL) return false;
         if (report.Flags > FlagMedicalGiver) return false;
@@ -1482,11 +1552,17 @@ internal sealed class SupplyEvidenceLedger
             if (report.Flags == FlagSelfReport && sender != report.Owner) return false;
         }
 
+        if (!FloorAllows(generation, sender, report.Owner, report.Flags, report.Revision)) return false;
         int index = Find(sender, report.Flags, report.Owner);
+        // Only whole-run claims about the owner's own row (self report, host summary) may re-confirm a
+        // withdrawn bit; a giver channel's Known=4 covers that giver's contribution, not the owner's row.
+        byte confirmed = report.Flags == FlagMedicalGiver ? (byte)0 : (byte)(report.Known & KnownAll);
         if (index < 0)
         {
             if (!Insert(sender, in report)) return false;
+            NoteFloor(generation, sender, report.Owner, report.Flags, report.Revision);
             ClearCleanup(report.Owner);
+            ClearWithdrawnBits(report.Owner, confirmed);
             return true;
         }
 
@@ -1498,14 +1574,18 @@ internal sealed class SupplyEvidenceLedger
             return false;
 
         // A known bit that was true and is cleared by this newer report was explicitly withdrawn: latch it
-        // for display only, so a complete recorded split cannot turn it back into a derived zero.
+        // for display only, so a complete recorded split cannot turn it back into a derived zero. A strictly
+        // newer whole-run confirmation of that bit (a regrant on this chain, or a newer independent whole-run
+        // source) lifts the display latch again; a later withdrawal re-latches it.
         LatchWithdrawn(report.Owner, (byte)(held.Known & ~report.Known));
+        ClearWithdrawnBits(report.Owner, confirmed);
         held.Revision = report.Revision;
         if (report.Ammo > held.Ammo) held.Ammo = report.Ammo;
         if (report.Tool > held.Tool) held.Tool = report.Tool;
         if (report.Medical > held.Medical) held.Medical = report.Medical;
         held.Known = report.Known;
         _chains[index] = held;
+        NoteFloor(generation, sender, report.Owner, report.Flags, report.Revision);
         ClearCleanup(report.Owner);
         return true;
     }
@@ -1557,6 +1637,12 @@ internal sealed class SupplyEvidenceLedger
         _count = 0;
         ClearWithdrawn();
         ClearCleanupAll();
+        Array.Clear(_floorGeneration, 0, _floorGeneration.Length);
+        Array.Clear(_floorSender, 0, _floorSender.Length);
+        Array.Clear(_floorOwner, 0, _floorOwner.Length);
+        Array.Clear(_floorFlags, 0, _floorFlags.Length);
+        Array.Clear(_floorRevision, 0, _floorRevision.Length);
+        _floorNext = 0;
     }
 
     // Host migration, role/roster change or host restart: every chain goes and every confirmation it held
@@ -1633,20 +1719,38 @@ internal sealed class SupplyEvidenceLedger
         uint localGiver = q.LocalGiverMedical > localChainMedical ? q.LocalGiverMedical : localChainMedical;
         giverSum += localGiver;
         ulong giverTotal = giverSum > uint.MaxValue ? uint.MaxValue : giverSum;
+        uint hostNative = q.IsHost && q.HostMedicalCovered ? q.HostMedicalCount : 0U;
         uint witnessMedical = medical;
         if (giverTotal > medical) medical = (uint)giverTotal;
+        if (hostNative > medical) medical = hostNative;
 
+        bool covered = CoverageHolds(q, strayGiver);
+        // 1.3.30 fix (receiver-side review): two whole-run confirmations that disagree are a contradiction.
+        // Keep the observed positive high-water, but never mark it exact. A giver sum that is only a lower
+        // bound (coverage not held, e.g. a peer without kind7) does not contradict the host's own count.
+        bool hostClaim = q.IsHost && q.HostMedicalCovered;
+        bool hostConflict = hostClaim && covered && giverTotal != hostNative;
         // Medical whole-run proof from every source's Flags 2 report; only exact when no witness is higher.
-        if (CoverageHolds(q, strayGiver) && giverTotal >= witnessMedical)
+        if (covered && !hostConflict && giverTotal >= witnessMedical && giverTotal >= hostNative)
         {
             hasKnownMedical = true;
             knownMedical = medical;
         }
         // Host's independent zero proof: valid only on the host and only while no evidence has a positive.
-        if (q.IsHost && q.HostCanConfirmNoMedical && medical == 0U)
+        // 1.3.30 fix (P1): the host's no-medical negative proof may not re-confirm a zero once the host-native
+        // ledger holds a determined conflict/uncertainty for this beneficiary (HostMedicalUncertain).
+        if (q.IsHost && q.HostCanConfirmNoMedical && !q.HostMedicalUncertain && medical == 0U)
         {
             hasKnownMedical = true;
             knownMedical = 0U;
+        }
+        // 1.3.30: the host's native whole-run medical ledger is one more witness about the census of the
+        // beneficiary's received packs, maxed against every other source and never added to sender
+        // contributions. Exact only when it states the winning value and no source claims more than it.
+        if (hostClaim && !hostConflict && medical == hostNative && giverTotal <= hostNative)
+        {
+            hasKnownMedical = true;
+            knownMedical = medical;
         }
 
         result.Ammo = ammo;
@@ -1658,6 +1762,17 @@ internal sealed class SupplyEvidenceLedger
         if (hasKnownMedical && knownMedical == medical) known |= KnownMedical;
         result.Known = known;
         result.Withdrawn = WithdrawnOf(q.Owner);
+        byte refused = 0;
+        if ((known & KnownMedical) == 0)
+        {
+            refused |= CoverageRefusal(q, strayGiver);
+            if (giverTotal < witnessMedical || giverTotal < hostNative || (hasKnownMedical && knownMedical != medical))
+                refused |= RefuseHigherWitness;
+            if (q.IsHost && !q.HostMedicalCovered) refused |= RefuseHostGap;
+            if (q.IsHost && q.HostMedicalCovered && medical != hostNative) refused |= RefuseHostMismatch;
+            if (hostConflict) refused |= RefuseHostMismatch;
+        }
+        result.Refused = refused;
         return result;
     }
 
@@ -1683,6 +1798,35 @@ internal sealed class SupplyEvidenceLedger
             if (index < 0 || (_chains[index].Known & KnownMedical) == 0) return false;
         }
         return localListed;
+    }
+
+    // Diagnostics only: names the condition(s) that withheld the exact medical bit so a future log can tell a
+    // missing participant apart from a higher witness, a host-native gap or an incomplete run.
+    private byte CoverageRefusal(in Query q, bool strayGiver)
+    {
+        byte why = 0;
+        if (!q.Complete) why |= RefuseIncomplete;
+        if (strayGiver || q.Members == null) { why |= RefuseRoster; return why; }
+        int length = q.Members.Length;
+        if (length < 1 || length > 4) { why |= RefuseRoster; return why; }
+        bool listed = false;
+        for (int i = 0; i < length; i++)
+        {
+            ulong member = q.Members[i];
+            if (member == 0UL) { why |= RefuseRoster; return why; }
+            for (int j = 0; j < i; j++)
+                if (q.Members[j] == member) { why |= RefuseRoster; return why; }
+            if (member == q.Local)
+            {
+                listed = true;
+                if (!q.LocalGiverCovered) why |= RefuseLocalGiver;
+                continue;
+            }
+            int index = Find(member, FlagMedicalGiver, q.Owner);
+            if (index < 0 || (_chains[index].Known & KnownMedical) == 0) why |= RefuseGiver;
+        }
+        if (!listed) why |= RefuseRoster;
+        return why;
     }
 
     private int Find(ulong sender, byte flags, ulong owner)

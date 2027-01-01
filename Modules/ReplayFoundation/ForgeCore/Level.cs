@@ -188,6 +188,7 @@ public static class Level
 		System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlyList<string>> lines = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlyList<string>>();
 		System.Collections.Generic.List<string> list = new System.Collections.Generic.List<string>();
 		System.Collections.Generic.List<string> list2 = new System.Collections.Generic.List<string>();
+		long started = FingerprintDiag.Begin();
 		Il2CppSystem.Collections.Generic.List<LG_Zone>.Enumerator enumerator = currentFloor.allZones.GetEnumerator();
 		while (enumerator.MoveNext())
 		{
@@ -209,20 +210,40 @@ public static class Level
 		}
 		lines["zones"] = Sorted(list);
 		lines["areas"] = Sorted(list2);
+		FingerprintDiag.End(started, "zones", list.Count + list2.Count, 0);
 		yield return "zones";
-		System.Collections.Generic.List<string> security = Describe<LG_SecurityDoor>("security").ToList();
+		started = FingerprintDiag.Begin();
+		System.Collections.Generic.List<string> security = Describe<LG_SecurityDoor>("security", out var fallback);
+		FingerprintDiag.End(started, "security-doors", security.Count, fallback ? 1 : 0);
 		yield return "security-doors";
-		System.Collections.Generic.List<string> weak = Describe<LG_WeakDoor>("weak").ToList();
+		started = FingerprintDiag.Begin();
+		System.Collections.Generic.List<string> weak = Describe<LG_WeakDoor>("weak", out fallback);
+		FingerprintDiag.End(started, "weak-doors", weak.Count, fallback ? 1 : 0);
 		yield return "weak-doors";
+		started = FingerprintDiag.Begin();
 		lines["doors"] = Sorted(security.Concat(weak));
-		lines["terminals"] = Sorted(Describe<LG_ComputerTerminal>("terminal").ToList());
+		FingerprintDiag.End(started, "doors", lines["doors"].Count, 0);
+		started = FingerprintDiag.Begin();
+		System.Collections.Generic.List<string> terminals = Describe<LG_ComputerTerminal>("terminal", out fallback);
+		lines["terminals"] = Sorted(terminals);
+		FingerprintDiag.End(started, "terminals", terminals.Count, fallback ? 1 : 0);
 		yield return "terminals";
-		lines["containers"] = Sorted(Describe<LG_ResourceContainer_Storage>("container").ToList());
+		started = FingerprintDiag.Begin();
+		System.Collections.Generic.List<string> containers = Describe<LG_ResourceContainer_Storage>("container", out fallback);
+		lines["containers"] = Sorted(containers);
+		FingerprintDiag.End(started, "containers", containers.Count, fallback ? 1 : 0);
 		yield return "containers";
-		lines["generators"] = Sorted(Describe<LG_PowerGenerator_Core>("generator").ToList());
+		started = FingerprintDiag.Begin();
+		System.Collections.Generic.List<string> generators = Describe<LG_PowerGenerator_Core>("generator", out fallback);
+		lines["generators"] = Sorted(generators);
+		FingerprintDiag.End(started, "generators", generators.Count, fallback ? 1 : 0);
 		yield return "generators";
-		lines["items"] = Sorted(Describe<ItemInLevel>("item").ToList());
+		started = FingerprintDiag.Begin();
+		System.Collections.Generic.List<string> items = Describe<ItemInLevel>("item", out fallback);
+		lines["items"] = Sorted(items);
+		FingerprintDiag.End(started, "items", items.Count, fallback ? 1 : 0);
 		yield return "items";
+		started = FingerprintDiag.Begin();
 		ulong num2 = Builder.CombinedCheckSum?.Checksum ?? 0;
 		uint num3 = 0u;
 		try
@@ -233,57 +254,30 @@ public static class Level
 		{
 			Plugin.Logger.ErrorOnce("core-reading-expedition-checksum-failed-counts-as", "Reading the expedition checksum failed; it counts as zero in the level fingerprint: " + ex);
 		}
-		System.Collections.Generic.Dictionary<string, string> dictionary = new System.Collections.Generic.Dictionary<string, string> { ["native"] = new Fingerprint().Add("combined", num2).Add("expedition", num3).Hex() };
-		foreach (System.Collections.Generic.KeyValuePair<string, System.Collections.Generic.IReadOnlyList<string>> item in lines)
-		{
-			item.Deconstruct(out var key, out var value);
-			string text = key;
-			System.Collections.Generic.IReadOnlyList<string> readOnlyList = value;
-			Fingerprint fingerprint = new Fingerprint();
-			foreach (string item2 in readOnlyList)
-			{
-				fingerprint.Add(text, item2);
-			}
-			dictionary[text] = fingerprint.Hex();
-		}
-		Fingerprint fingerprint2 = new Fingerprint();
-		foreach (string item3 in dictionary.Keys.OrderBy<string, string>((string k) => k, StringComparer.Ordinal))
-		{
-			fingerprint2.Add(item3, dictionary[item3]);
-		}
-		done(new GenerationFingerprint
-		{
-			Whole = fingerprint2.Hex(),
-			Sections = dictionary,
-			Lines = lines,
-			NativeChecksum = num2,
-			ExpeditionChecksum = num3
-		});
+		GenerationFingerprint fingerprint = FingerprintScan.Assemble(lines, num2, num3);
+		FingerprintDiag.End(started, "fingerprint-hash", lines.Count, 0);
+		done(fingerprint);
 	}
 
 	private static System.Collections.Generic.IReadOnlyList<string> Sorted(System.Collections.Generic.IEnumerable<string> lines)
 	{
-		System.Collections.Generic.List<string> list = lines.ToList();
-		list.Sort(StringComparer.Ordinal);
-		return list;
+		return FingerprintScan.Sorted(lines);
 	}
 
 	private static string Cm(Vector3 v)
 	{
-		return Math.Round(v.x * 100f).ToString(CultureInfo.InvariantCulture) + "," + Math.Round(v.y * 100f).ToString(CultureInfo.InvariantCulture) + "," + Math.Round(v.z * 100f).ToString(CultureInfo.InvariantCulture);
+		return FingerprintScan.Cm(v);
 	}
 
-	private static System.Collections.Generic.IEnumerable<string> Describe<T>(string label) where T : Component
+	private static System.Collections.Generic.List<string> Describe<T>(string label, out bool fallback) where T : Component
 	{
-		Il2CppArrayBase<T> found = UnityEngine.Object.FindObjectsOfType<T>();
-		for (int i = 0; i < found.Length; i++)
+		System.Collections.Generic.List<string> lines = new System.Collections.Generic.List<string>();
+		fallback = !FingerprintScan.TryDescribe<T>(label, lines);
+		if (fallback)
 		{
-			T val = found[i];
-			if (!(val == null))
-			{
-				yield return label + "|" + val.gameObject.name + "|" + Cm(val.transform.position);
-			}
+			FingerprintScan.Append(label, UnityEngine.Object.FindObjectsOfType<T>(), lines);
 		}
+		return lines;
 	}
 
 	public static bool TrySnap(Vector3 position, float reach, out Vector3 snapped)

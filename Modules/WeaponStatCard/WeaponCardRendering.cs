@@ -10,7 +10,7 @@ internal sealed partial class WeaponCardOverlay
     private static readonly Color Background=Rgb(0x222724,.99f),Surface=Rgb(0x292F2B),HoverSurface=Rgb(0x353B36),LineColor=Rgb(0x4B544B),GridInk=Rgb(0x394148),Ink=Rgb(0xE3E7DF),Muted=Rgb(0xA6B0A7),Accent=Rgb(0xEAD53A),DataInk=Rgb(0x6FE3F2),KeyInk=Rgb(0xF2B44C),DarkInk=Rgb(0x20221A),PinHot=Rgb(0xFFF4B4);
     private static readonly Color CardBg=Rgb(0x1B1E21),CardLine=Rgb(0x363C42),CardRule=Rgb(0x2A2F34),CardInk=Rgb(0xF2F5F7),CardInk2=Rgb(0xC3CBD1),CardMuted=Rgb(0x8E99A1),CardDim=Rgb(0x7E8991),GradeB=Rgb(0xA8B6C1),GradeC=Rgb(0x7C8790);
     private static readonly string[] IconSourceNames={"native","cache","file"};
-    private Font? ownFont,borrowedFont;private bool fontAttempted,fontPending,ownsFont;private int fontDeferFrame=-1;
+    private Font? ownFont,borrowedFont;private bool fontAttempted,fontPending,ownsFont,sharedFont;private int fontDeferFrame=-1;private int paintedFrame=-1;private long fontCreateTicks;
     private GUIStyle? normal,small,bold,center,wrap,detail,title,label,labelWrap,weight,score,value,valueWrap,unit,big,den,grade,sub;
     private sealed record StyleSet(int Size,nint Font,GUIStyle Normal,GUIStyle Small,GUIStyle Bold,GUIStyle Center,GUIStyle Wrap,GUIStyle Detail,GUIStyle Title,GUIStyle Label,GUIStyle LabelWrap,GUIStyle Weight,GUIStyle Score,GUIStyle Value,GUIStyle ValueWrap,GUIStyle Unit,GUIStyle Big,GUIStyle Den,GUIStyle Grade,GUIStyle Sub);
     private StyleSet? toolbarStyles,cardStyles;
@@ -53,7 +53,7 @@ internal sealed partial class WeaponCardOverlay
     {try{logger?.LogInfo($"[WeaponCardDiag] stage={stage} ms={Ms(0,ticks):0.00}");}catch{}}
     [HideFromIl2Cpp]
     private void TraceFont(int labels)
-    {try{logger?.LogInfo($"[WeaponCardDiag] stage=toolbar-font path={(borrowedFont is not null?"borrowed":ownFont is not null?"own":"fallback")} pending={(fontPending?1:0)} labels={labels}");}catch{}}
+    {try{logger?.LogInfo($"[WeaponCardDiag] stage=toolbar-font path={(sharedFont?"shared":borrowedFont is not null?"borrowed":ownFont is not null?"own":"fallback")} pending={(fontPending?1:0)} labels={labels}");}catch{}}
     [HideFromIl2Cpp]
     private void Fault(string stage,string source,string phase,Exception error)
     {try{if(iconDiagSeen.Count>=IconDiagLimit)return;if(!iconDiagSeen.Add($"fault:{stage}:{source}:{phase}:{error.GetType().Name}"))return;logger?.LogWarning($"[WeaponCardDiag] fault stage={stage} source={source} phase={phase} type={error.GetType().Name}");}catch{}}
@@ -90,32 +90,41 @@ internal sealed partial class WeaponCardOverlay
     [HideFromIl2Cpp]
     private void EnsureFont()
     {
+        fontCreateTicks=0;
         if(!fontAttempted)
         {
             fontAttempted=true;
-            try{if(WeaponCardUi.TryReuseFont(GUI.skin,out var borrowed))borrowedFont=borrowed;}catch{borrowedFont=null;}
+            if(ReadableFontCache.TryBorrow(out var shared)){borrowedFont=shared;sharedFont=true;}
+            else
+            {
+                try{if(WeaponCardUi.TryReuseFont(GUI.skin,out var borrowed))borrowedFont=borrowed;}catch{borrowedFont=null;}
+            }
             if(borrowedFont is null){fontPending=true;fontDeferFrame=Time.frameCount;}
             return;
         }
         if(borrowedFont is not null&&!WeaponCardRenderGuard.Alive(borrowedFont))
         {
-            borrowedFont=null;
+            borrowedFont=null;sharedFont=false;DropStyles();tabDiagArmed=true;
             if(ownFont is null){fontPending=true;fontDeferFrame=Time.frameCount;}
         }
-        if(!WeaponCardRenderGuard.Alive(ownFont)){if(ownFont is not null){fontPending=true;fontDeferFrame=Time.frameCount;}ownFont=null;ownsFont=false;}
+        if(!WeaponCardRenderGuard.Alive(ownFont)){if(ownFont is not null){fontPending=true;fontDeferFrame=Time.frameCount;DropStyles();tabDiagArmed=true;}ownFont=null;ownsFont=false;}
         if(fontPending&&Time.frameCount>fontDeferFrame)
         {
             fontPending=false;
-            try{ownFont=WeaponCardUi.CreateReadableFont();ownsFont=ownFont is not null;}catch{ownFont=null;ownsFont=false;}
+            long started=Stopwatch.GetTimestamp();
+            try
+            {
+                if(ReadableFontCache.TryBorrow(out var shared)){borrowedFont=shared;sharedFont=true;}
+                else{ownFont=ReadableFontCache.CreateOwned();ownsFont=ownFont is not null;}
+            }
+            catch{ownFont=null;ownsFont=false;}
+            fontCreateTicks=Stopwatch.GetTimestamp()-started;
         }
     }
-    // The first frame refuses a non-Chinese skin font and defers own-font creation; do not draw or measure with that rejected font for one frame.
+    // While the own Chinese font is still pending, defer the frame even when GUI.skin is empty: drawing
+    // or measuring with Unity's default fallback font on that frame builds a throwaway atlas and hitches.
     [HideFromIl2Cpp]
-    private bool DeferRejectedSkinFontFrame()
-    {
-        if(!fontPending||ownFont is not null||borrowedFont is not null)return false;
-        try{return WeaponCardRenderGuard.FontOrNull(GUI.skin?.label?.font) is not null;}catch{return false;}
-    }
+    private bool DeferPendingFontFrame()=>fontPending&&ownFont is null&&borrowedFont is null;
     [HideFromIl2Cpp]
     private void EnsureStyles(int size,bool card=false)
     {
@@ -148,7 +157,7 @@ internal sealed partial class WeaponCardOverlay
         bool ok=true;
         if(ownsFont&&WeaponCardRenderGuard.Alive(ownFont)){try{UnityEngine.Object.Destroy(ownFont!);}catch{ok=false;}}
         if(!ReleaseStarTextures())ok=false;
-        ownFont=borrowedFont=null;ownsFont=false;fontAttempted=fontPending=false;fontDeferFrame=-1;
+        ownFont=borrowedFont=null;ownsFont=false;sharedFont=false;fontAttempted=fontPending=false;fontDeferFrame=-1;paintedFrame=-1;fontCreateTicks=0;
         starAttempted=false;starNextTry=0;normal=small=bold=center=wrap=detail=title=label=labelWrap=weight=score=value=valueWrap=unit=big=den=grade=sub=null;toolbarStyles=cardStyles=null;
         cardCache.Clear();iconCache.Clear();iconCandidates.Clear();tabDiagArmed=true;tabFillTicks=tabLineTicks=tabLabelTicks=tabFirstLabelTicks=0;tabLabelCount=0;lastInfo=default;lastLayoutHasIcon=false;lastIconAspect=2f;keepData=null;keepRating=null;keepBox=default;keepRow=default;keepInfo=default;keepValid=false;keepUntil=0;queryData=null;queryMeters=double.NaN;queryTextAt=double.NaN;queryText="";try{fileIcon.Clear();}catch{ok=false;}return ok;
     }
@@ -161,8 +170,8 @@ internal sealed partial class WeaponCardOverlay
         long t0=Stopwatch.GetTimestamp(),t=t0;
         try
         {
-            EnsureFont();if(DeferRejectedSkinFontFrame())return;GUI.depth=-400;int baseSize=Math.Clamp(Mathf.RoundToInt(frame.Screen.H/85),12,18);EnsureStyles(baseSize);
-            {long n=Stopwatch.GetTimestamp();Trace("font-style",t,n);t=n;}
+            EnsureFont();if(DeferPendingFontFrame()){paintedFrame=-1;return;}paintedFrame=Time.frameCount;GUI.depth=-400;int baseSize=Math.Clamp(Mathf.RoundToInt(frame.Screen.H/85),12,18);
+            {long n=Stopwatch.GetTimestamp();long created=fontCreateTicks;long styleStart=Stopwatch.GetTimestamp();EnsureStyles(baseSize);long s=Stopwatch.GetTimestamp();Trace("font-resolve",t,n-created);Trace("font-create",0,created);Trace("style",styleStart,s);t=s;}
             long tToolbar=t;
             var hit=Hit(frame);var sort=state.GetSort(active.Scope);bool ranked=WeaponCardRanking.IsRankedSlot(active.Scope.Slot)&&!readOnlyPopup;
             {long n=Stopwatch.GetTimestamp();Trace("toolbar-hit",tToolbar,n);t=n;}

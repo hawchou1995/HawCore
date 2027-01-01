@@ -263,8 +263,16 @@ public static class SpritePool
 	internal static bool WarmSharedDecalsAhead()
 	{
 		if (_failed) return true;
-		EnsureRoot();
+		bool rootLive = _root != null && !_root.WasCollected;
 		int target = (_ready ? 0 : Capacity) + Decals.SharedCapacity;
+		if (rootLive && Reserve.Count >= target) return true;
+		// Read-only availability gate: a visibly mismatched shared owner will refuse the shader bundle
+		// at landing, so skip creating raw reserve objects there. Loaded shaders and a live prepared
+		// pool keep the warm fast path; uncertainty keeps the original reserve. Never probe
+		// Shaders.Particle here (its load is one-shot) and never mark _failed before landing calls Ready().
+		if (!(_ready && rootLive) && !Shaders.Loaded && ForgeBundleBroker.OwnerCertainlyUnverified()) return true;
+		EnsureRoot();
+		target = (_ready ? 0 : Capacity) + Decals.SharedCapacity;
 		if (Reserve.Count >= target) return true;
 		Transform parent = _root.transform;
 		return Reserve.Fill(target, 8, WarmBudget, () => MakeParticleFresh(parent),

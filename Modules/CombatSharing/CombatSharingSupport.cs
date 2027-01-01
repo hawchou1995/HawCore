@@ -13,7 +13,8 @@ internal static class Plugin
 {
     private static readonly ManualLogSource SharedLog = BepInEx.Logging.Logger.CreateLogSource("HawCore.CombatPanel");
 
-    internal static ManualLogSource Logger => SharedLog;
+    // 面板诊断的每一条都经过这个代理：写日志前把 17 位玩家标识换成进程内短号，条数与级别不变。
+    internal static PanelLog Logger { get; } = new PanelLog(SharedLog);
 
     internal static CorePluginHost Instance { get; private set; } = new CorePluginHost();
 
@@ -90,4 +91,18 @@ internal static class CombatSharingBridge
         try { return HawCorePlugin.Current != null ? HawCorePlugin.Current.Consumer : null; }
         catch { return null; }
     }
+}
+
+// 面板日志代理：只改写交给 BepInEx 的文本，面板内部的数据、协议与统计都不经过这里。
+internal sealed class PanelLog
+{
+    private readonly ManualLogSource _sink;
+
+    internal PanelLog(ManualLogSource sink) { _sink = sink; }
+
+    internal void LogInfo(string message) => _sink.LogInfo(LogIds.Shorten(message));
+
+    internal void LogWarning(string message) => _sink.LogWarning(LogIds.Shorten(message));
+
+    internal void LogError(string message) => _sink.LogError(LogIds.Shorten(message));
 }

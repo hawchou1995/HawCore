@@ -1,6 +1,7 @@
 #nullable disable warnings
 using System;
 using System.Collections.Generic;
+using HawCore;
 
 namespace HawReplayFoundation;
 
@@ -140,15 +141,17 @@ public sealed class ModLog
 		}
 	}
 
+	// 统一日志出口：写给日志的文本里，长数字标识（17 位账号码）在这里换成会话内短号；行数、级别与业务数据不变。
 	private void Write(string message)
 	{
+		string text = LogIds.Shorten(message);
 		try
 		{
-			_sink(message);
+			_sink(text);
 		}
 		catch (Exception ex)
 		{
-			Console.Error.WriteLine(ModId + ": " + message + " (log sink failed: " + ex?.ToString() + ")");
+			Console.Error.WriteLine(ModId + ": " + text + " (log sink failed: " + ex?.ToString() + ")");
 		}
 	}
 }

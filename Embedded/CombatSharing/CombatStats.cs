@@ -515,9 +515,16 @@ public sealed class CombatStatsStore
     public int PruneExcept(ISet<ulong> retainedLookups)
     {
         if (retainedLookups == null) return 0;
-        var removed = new List<ulong>();
+#nullable enable annotations
+        List<ulong>? removed = null;
+#nullable restore annotations
         foreach (ulong lookup in _players.Keys)
-            if (!retainedLookups.Contains(lookup)) removed.Add(lookup);
+        {
+            if (retainedLookups.Contains(lookup)) continue;
+            if (removed == null) removed = new List<ulong>();
+            removed.Add(lookup);
+        }
+        if (removed == null) return 0;
         for (int index = 0; index < removed.Count; index++) _players.Remove(removed[index]);
         return removed.Count;
     }
@@ -594,8 +601,12 @@ public static class CombatStatsFormatter
     public static string FullPlayerName(string name)
     {
         if (string.IsNullOrEmpty(name)) return string.Empty;
+        int start = 0;
+        while (start < name.Length && name[start] != '<' && !char.IsControl(name[start])) start++;
+        if (start == name.Length) return name;
         var plain = new StringBuilder(name.Length);
-        for (int i = 0; i < name.Length; i++)
+        for (int i = 0; i < start; i++) plain.Append(name[i]);
+        for (int i = start; i < name.Length; i++)
         {
             if (name[i] == '<' && LooksLikeRichTextTag(name, i, out int close)) { i = close; continue; }
             if (!char.IsControl(name[i])) plain.Append(name[i]);

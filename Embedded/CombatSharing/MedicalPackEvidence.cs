@@ -230,13 +230,15 @@ public sealed class MedicalPackEvidence
     // is positive - so the shared replay guard can never confuse one for the other.
     private readonly MedicalPackCredit _credit;
     private readonly Func<ulong, MedicalRowCandidate> _rows;
+    private readonly HostMedicalLedger _host;
     private readonly Dictionary<ulong, Giver> _givers = new Dictionary<ulong, Giver>();
     private long _serial;
 
-    public MedicalPackEvidence(MedicalPackCredit credit, Func<ulong, MedicalRowCandidate> rows)
+    public MedicalPackEvidence(MedicalPackCredit credit, Func<ulong, MedicalRowCandidate> rows, HostMedicalLedger host = null)
     {
         _credit = credit;
         _rows = rows;
+        _host = host;
     }
 
     // Charges this machine proved were spent from an identified health pack.
@@ -280,6 +282,7 @@ public sealed class MedicalPackEvidence
             // have continued described an item that is no longer being read, so a heal that waited for a charge
             // cannot be paid out of whatever appears next.
             Break(row);
+            _host?.NoteGlobalGap();
             return PackReadingEvent.Unreadable;
         }
         if (!reading.SlotCleared && row.ClearedWaiting) row.ClearedWaiting = false;
@@ -310,6 +313,7 @@ public sealed class MedicalPackEvidence
             {
                 bool tooMany = row.Uses - reading.Uses > MaxChargesPerReading;
                 Break(row);
+                if (tooMany) _host?.NoteGlobalGap();
                 return tooMany ? PackReadingEvent.Ambiguous : PackReadingEvent.Unreadable;
             }
             row.ClearedWaiting = false;
@@ -364,6 +368,7 @@ public sealed class MedicalPackEvidence
             // A drop this large is not one application's charges; the count is left as it is read and the pairing
             // this state described is over.
             Break(row);
+            _host?.NoteGlobalGap();
             return PackReadingEvent.Ambiguous;
         }
         if (!ResourcePackType.IsHealthPack(reading.PackType))
@@ -403,13 +408,21 @@ public sealed class MedicalPackEvidence
     // waited.
     public bool NoteHeal(ulong giver, ulong receiver, double now)
     {
-        if (giver == 0UL || receiver == 0UL || !double.IsFinite(now)) return false;
+        if (giver == 0UL || receiver == 0UL || !double.IsFinite(now))
+        {
+            _host?.NoteRefusedHeal(receiver);
+            return false;
+        }
         Giver row = Row(giver);
         Mature(row, now);
         // The one fact both branches below share. An open set can only exist after a health-pack reading, so this is
         // not a narrowing of that case - it is the same condition stated once, for the case where no charge has been
         // read yet.
-        if (!row.Seen || !ResourcePackType.IsHealthPack(row.PackType)) return false;
+        if (!row.Seen || !ResourcePackType.IsHealthPack(row.PackType))
+        {
+            _host?.NoteRefusedHeal(receiver);
+            return false;
+        }
         if (row.Open != null)
         {
             // Two distinct healed players inside one charge is not evidence for both (see the header): the set
@@ -439,10 +452,13 @@ public sealed class MedicalPackEvidence
     // next pack this machine happens to read.
     public void Unreadable(ulong giver, double now)
     {
-        if (giver == 0UL || !double.IsFinite(now)) return;
+        if (giver == 0UL || !double.IsFinite(now)) { _host?.NoteGlobalGap(); return; }
         Giver row = Row(giver);
         Mature(row, now);
         Break(row);
+        // 1.3.30 fix (P1): an unreadable remote pack cannot prove what was spent, so the host-native proof
+        // is withdrawn rather than silently staying whole.
+        _host?.NoteGlobalGap();
     }
 
     // The lightweight maturity pass production runs every frame and before the settlement page is read. A candidate
@@ -452,6 +468,34 @@ public sealed class MedicalPackEvidence
     {
         if (!double.IsFinite(now) || _givers.Count == 0) return;
         foreach (KeyValuePair<ulong, Giver> entry in _givers) Mature(entry.Value, now);
+    }
+
+    // 1.3.30 fix (P2): the settlement boundary. Before the run's answer is frozen, every still-open candidate
+    // set and every heal still waiting for a charge must be decided now - an ordinary frame flush waits
+    // PairSeconds for a callback that will never arrive after the expedition ends. A single candidate is paid
+    // once and the window is removed first, so a repeated call (or a freeze afterwards) cannot count it twice.
+    // A two-candidate conflict is dropped and gaps its candidates; an unpaired heal gaps its receiver; an
+    // unresolved cleared-slot last-charge wait withdraws the whole-run proof instead of guessing.
+    public void SettleBoundary(double now)
+    {
+        if (!double.IsFinite(now) || _givers.Count == 0) return;
+        foreach (KeyValuePair<ulong, Giver> entry in _givers)
+        {
+            Giver row = entry.Value;
+            if (row.ClearedWaiting)
+            {
+                Break(row);
+                _host?.NoteGlobalGap();
+                continue;
+            }
+            if (row.Open != null) Decide(row, row.Open);
+            for (int index = row.Waiting.Count - 1; index >= 0; index--)
+            {
+                Unmatched++;
+                _host?.NoteUnmatched(row.Waiting[index].Receiver);
+                row.Waiting.RemoveAt(index);
+            }
+        }
     }
 
     // The heal this machine is still waiting to decide about, for the diagnostic line.
@@ -472,8 +516,9 @@ public sealed class MedicalPackEvidence
         if (window == null) return;
         int candidates = window.Order.Count;
         if (candidates == 1) { Pay(window.Order[0]); return; }
-        if (candidates == 0) { Unpaired++; return; }
+        if (candidates == 0) { Unpaired++; _host?.NoteUnpairedCharge(); return; }
         Conflicts++;
+        _host?.NoteConflict(window.Order);
     }
 
     private bool Pay(ulong receiver)
@@ -486,8 +531,9 @@ public sealed class MedicalPackEvidence
             Receivers = new ulong[] { receiver },
         };
         int credited = _credit.Apply(payload, _rows);
-        if (credited <= 0) { Skipped++; return false; }
+        if (credited <= 0) { Skipped++; _host?.NoteSkipped(receiver); return false; }
         Packs += credited;
+        _host?.NoteApplied(payload.PackId, payload.Receivers);
         return true;
     }
 
@@ -500,6 +546,8 @@ public sealed class MedicalPackEvidence
         row.Generation++;
         Breaks++;
         Unmatched += row.Waiting.Count;
+        if (_host != null)
+            for (int index = 0; index < row.Waiting.Count; index++) _host.NoteUnmatched(row.Waiting[index].Receiver);
         row.Waiting.Clear();
         row.Seen = false;
         row.ClearedWaiting = false;
@@ -515,6 +563,8 @@ public sealed class MedicalPackEvidence
         if (row.Waiting.Count > 0)
         {
             Unmatched += row.Waiting.Count;
+            if (_host != null)
+                for (int index = 0; index < row.Waiting.Count; index++) _host.NoteUnmatched(row.Waiting[index].Receiver);
             row.Waiting.Clear();
         }
         row.Seen = true;
@@ -528,12 +578,17 @@ public sealed class MedicalPackEvidence
 
     private void Mature(Giver row, double now)
     {
-        if (row.ClearedWaiting && !(now - row.ClearedAt <= PairSeconds)) Break(row);
+        if (row.ClearedWaiting && !(now - row.ClearedAt <= PairSeconds))
+        {
+            Break(row);
+            _host?.NoteGlobalGap();
+        }
         if (row.Open != null && !(now - row.Open.OpenedAt <= PairSeconds)) Decide(row, row.Open);
         for (int index = row.Waiting.Count - 1; index >= 0; index--)
             if (!(now - row.Waiting[index].At <= PairSeconds))
             {
                 Unmatched++;
+                _host?.NoteUnmatched(row.Waiting[index].Receiver);
                 row.Waiting.RemoveAt(index);
             }
     }

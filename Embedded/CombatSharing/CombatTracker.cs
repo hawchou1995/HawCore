@@ -171,57 +171,101 @@ internal static class CombatTracker
         _loggedReviveState = _loggedReviveUnmatched = false;
         Plugin.Logger.LogInfo("[DIAG] New expedition: counters reset; success/failure screens retain the final counters.");
     }
-    internal static bool ShouldTrack(SNet_Player player) => player != null
-        && ReviveAttributionLedger.CanTrackOwner(player.IsInSlot, SNet.IsMaster, player.IsLocal);
-    internal static CombatPlayer ObservePlayer(SNet_Player owner)
+    internal static bool ShouldTrack(SNet_Player player) => ShouldTrack(player, SNet.IsMaster);
+    private static bool ShouldTrack(SNet_Player player, bool isMaster) => player != null
+        && ReviveAttributionLedger.CanTrackOwner(player.IsInSlot, isMaster, player.IsLocal);
+    internal static CombatPlayer ObservePlayer(SNet_Player owner) => ObservePlayer(owner, owner.Lookup, SNet.IsMaster);
+    private static CombatPlayer ObservePlayer(SNet_Player owner, ulong lookup, bool isMaster)
     {
-        var player = Store.GetOrCreate(owner.Lookup);
-        if (SNet.IsMaster) player.Impact.MarkKillMetricsObserved();
+        var player = Store.GetOrCreate(lookup);
+        if (isMaster) player.Impact.MarkKillMetricsObserved();
         player.DisplaySlot = owner.PlayerSlotIndex(); player.Name = CombatStatsFormatter.FullPlayerName(owner.GetName());
-        Colors[owner.Lookup] = new ColorRecord(owner.PlayerColor);
+        Colors[lookup] = new ColorRecord(owner.PlayerColor);
         return player;
     }
+    private static readonly HashSet<ulong> RosterLookups = new HashSet<ulong>();
+    private static readonly List<SNet_Player> RosterOwners = new List<SNet_Player>();
+    private static readonly List<ulong> RosterOwnerLookups = new List<ulong>();
+    private static bool _refreshingRoster;
     internal static void RefreshRoster()
     {
-        if (SNet.Current == null || SNet.Slots == null || SNet.Slots.SlottedPlayers == null) return;
-        var owners = SNet.Slots.SlottedPlayers;
-        var presentLookups = new HashSet<ulong>();
-        foreach (var owner in owners)
-            if (owner != null && owner.Lookup != 0UL) presentLookups.Add(owner.Lookup);
-
-        // An empty slot list can be a transient level transition. Never use that frame to erase the run.
-        if (presentLookups.Count == 0) return;
-        int removed = Store.PruneExcept(presentLookups);
-        if (removed > 0)
-            Plugin.Logger?.LogInfo($"[DIAG] roster rows pruned: removed={removed}; active={presentLookups.Count}; departed lookups no longer occupy a slot.");
-
-        foreach (var owner in owners)
+        if (SNet.Current == null) return;
+        bool reentrant = _refreshingRoster;
+        _refreshingRoster = true;
+        HashSet<ulong> presentLookups = reentrant ? new HashSet<ulong>() : RosterLookups;
+        List<SNet_Player> owners = reentrant ? new List<SNet_Player>() : RosterOwners;
+        List<ulong> ownerLookups = reentrant ? new List<ulong>() : RosterOwnerLookups;
+        presentLookups.Clear();
+        owners.Clear();
+        ownerLookups.Clear();
+        try
         {
-            if (owner == null) continue;
-            // A row is shown when this machine measures it itself, or when the host has sent figures for
-            // it. The second case is the whole point of the exchange: on a client the other three rows
-            // exist only because the host described them.
-            bool synced = CombatSync.HasSnapshot(owner.Lookup);
-            if (!ShouldTrack(owner) && !synced) continue;
-            var player = ObservePlayer(owner);
-            if (synced) continue;      // every gear row and the support role arrive with the host's snapshot
-            if (!player.Total.AccuracyObserved) player.Total.AddAccuracy(0, 0, 0, !owner.IsLocal && !owner.IsBot);
-            foreach (var slot in GearSlots)
+            var slotManager = SNet.Slots;
+            if (slotManager == null) return;
+            var slots = slotManager.SlottedPlayers;
+            if (slots == null) return;
+            int count = slots.Count;
+            for (int index = 0; index < count; index++)
             {
-                var weapon = ResolveWeapon(player, owner, slot);
-                if ((slot == InventorySlot.GearStandard || slot == InventorySlot.GearSpecial) && !weapon.Counters.AccuracyObserved)
-                    weapon.Counters.AddAccuracy(0, 0, 0, !owner.IsLocal && !owner.IsBot);
+                SNet_Player owner = slots[index];
+                if (owner == null) continue;
+                ulong lookup = 0UL;
+                if (owner.Lookup != 0UL)
+                {
+                    lookup = owner.Lookup;
+                    presentLookups.Add(lookup);
+                }
+                owners.Add(owner);
+                ownerLookups.Add(lookup);
             }
-            var tool = ResolveWeapon(player, owner, InventorySlot.GearClass);
-            player.SupportRole = Plugin.IsSupportTool(tool.Name);
+            // An empty slot list can be a transient level transition. Never use that frame to erase the run.
+            if (presentLookups.Count == 0) return;
+            int removed = Store.PruneExcept(presentLookups);
+            if (removed > 0)
+                Plugin.Logger?.LogInfo($"[DIAG] roster rows pruned: removed={removed}; active={presentLookups.Count}; departed lookups no longer occupy a slot.");
+
+            bool isMaster = SNet.IsMaster;
+            for (int index = 0; index < owners.Count; index++)
+            {
+                SNet_Player owner = owners[index];
+                ulong lookup = ownerLookups[index];
+                // A row is shown when this machine measures it itself, or when the host has sent figures for
+                // it. The second case is the whole point of the exchange: on a client the other three rows
+                // exist only because the host described them.
+                bool synced = CombatSync.HasSnapshot(lookup);
+                if (!ShouldTrack(owner, isMaster) && !synced) continue;
+                var player = ObservePlayer(owner, lookup, isMaster);
+                if (synced) continue;      // every gear row and the support role arrive with the host's snapshot
+                if (!player.Total.AccuracyObserved) player.Total.AddAccuracy(0, 0, 0, !owner.IsLocal && !owner.IsBot);
+                for (int slotIndex = 0; slotIndex < GearSlots.Length; slotIndex++)
+                {
+                    InventorySlot slot = GearSlots[slotIndex];
+                    var weapon = ResolveWeapon(player, owner, slot);
+                    if ((slot == InventorySlot.GearStandard || slot == InventorySlot.GearSpecial) && !weapon.Counters.AccuracyObserved)
+                        weapon.Counters.AddAccuracy(0, 0, 0, !owner.IsLocal && !owner.IsBot);
+                    if (slot == InventorySlot.GearClass) player.SupportRole = Plugin.IsSupportTool(weapon.Name);
+                }
+            }
+        }
+        finally
+        {
+            presentLookups.Clear();
+            owners.Clear();
+            ownerLookups.Clear();
+            _refreshingRoster = reentrant;
         }
     }
     internal static readonly InventorySlot[] GearSlots = { InventorySlot.GearStandard, InventorySlot.GearSpecial, InventorySlot.GearClass, InventorySlot.GearMelee };
     internal static WeaponCombatStats ResolveWeapon(CombatPlayer player, SNet_Player owner, InventorySlot slot, ItemEquippable hint = null, uint gearCategoryId = 0)
     {
-        ItemEquippable item = hint;
-        if (item == null && PlayerBackpackManager.TryGetItem(owner, slot, out BackpackItem bp) && bp?.Instance != null)
-            item = bp.Instance.TryCast<ItemEquippable>();
+#nullable enable annotations
+        ItemEquippable? item = hint;
+#nullable restore annotations
+        if (item == null && PlayerBackpackManager.TryGetItem(owner, slot, out BackpackItem bp) && bp != null)
+        {
+            var instance = bp.Instance;
+            if (instance != null) item = instance.TryCast<ItemEquippable>();
+        }
         string name = item == null ? slot.ToString() : item.ArchetypeName;
         if (string.IsNullOrEmpty(name) && item != null) name = item.PublicName;
         return player.Weapon((int)slot, item?.ArchetypeID ?? 0, name,

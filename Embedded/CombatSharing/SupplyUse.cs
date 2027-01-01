@@ -891,3 +891,199 @@ public sealed class HostAmmoDeliveryLedger
         return false;
     }
 }
+
+// 1.19.102 / HawCore 1.3.30: the host's own native whole-run medical ledger, per beneficiary.
+//
+// `LocalMedicalLedger` counts only the applications THIS machine performed; `CoverageHolds` then needs every
+// roster member to state its own Flags=2 whole-run coverage. A participant that runs no copy of this build, or
+// whose own local ledger recorded a gap, therefore withdrew the beneficiary's medical confirmation on the host
+// even when the host itself had observed every pack natively. This ledger closes that hole without asking any
+// participant for a packet: on the host every medical pack application is observed natively, either as this
+// machine's own bracketed application (deduction and give inside one `ApplyPack` bracket, identified by the
+// bracket serial) or as another machine's spent health-pack charge paired with the single receiver it healed
+// (`MedicalPackEvidence`, identified by the negative charge serial). Those two identity spaces never collide,
+// so one application - A->B, B's self-use, A->B where B is the host - credits the beneficiary exactly once.
+//
+// It is ONE witness alongside the sender contributions, never added to them: `SupplyEvidenceLedger.Project`
+// takes the maximum of the host-native whole-run total, the giver sum and the other witnesses, and only calls
+// the figure exact while this ledger's whole-run coverage holds for that beneficiary and no witness is higher.
+//
+// Coverage is refused (fail closed) for a beneficiary on: no anchored run, host not master from the start,
+// authority lost, missing hooks, roster unreadable/unknown/malformed or a member that left, a beneficiary
+// outside the start roster, a charge paired with two candidate receivers (conflict), a giver-sourced heal
+// nobody could pair (unmatched/refused/skipped) or any unattributed/unreadable record (global). Absence of
+// events is never a proof until the run itself is whole.
+public sealed class HostMedicalLedger
+{
+    public const int MaxApplications = 256;
+    private const int MaxBeneficiaries = 8;
+
+    private bool _active, _anchored, _masterAtStart, _authorityLost, _lastMaster, _frozen, _frozenMaster;
+    private bool _hooksComplete, _inLevelSeen, _startRosterKnown, _rosterGap, _globalGap;
+    private readonly HashSet<ulong> _startRoster = new HashSet<ulong>();
+    private readonly HashSet<ulong> _left = new HashSet<ulong>();
+    private readonly HashSet<long> _applications = new HashSet<long>();
+    private readonly Dictionary<ulong, uint> _counts = new Dictionary<ulong, uint>();
+    private readonly HashSet<ulong> _gap = new HashSet<ulong>();
+
+    public int BeneficiaryCount => _counts.Count;
+    public int ApplicationCount => _applications.Count;
+    public bool GlobalGap => _globalGap;
+
+    public void Reset()
+    {
+        _active = _anchored = _masterAtStart = _authorityLost = _lastMaster = _frozen = _frozenMaster = false;
+        _hooksComplete = _inLevelSeen = _startRosterKnown = _rosterGap = _globalGap = false;
+        _startRoster.Clear(); _left.Clear(); _applications.Clear(); _counts.Clear(); _gap.Clear();
+    }
+
+    public void Begin(bool isMaster, bool fromGenerating)
+    {
+        Reset();
+        _active = true;
+        _anchored = fromGenerating;
+        _masterAtStart = _lastMaster = isMaster;
+    }
+
+    public void NoteFrame(bool isMaster)
+    {
+        if (!_active || _frozen) return;
+        _lastMaster = isMaster;
+        if (!isMaster || isMaster != _masterAtStart) _authorityLost = true;
+    }
+
+    public void NoteHooks(bool complete)
+    {
+        if (!_active || _frozen) return;
+        _hooksComplete = complete;
+    }
+
+    public void NoteRoster(bool readable, bool unknownSeat, IReadOnlyList<ulong> lookups)
+    {
+        if (!_active || _frozen) return;
+        bool usable = readable && !unknownSeat && lookups != null && lookups.Count > 0 && !ContainsZero(lookups);
+        if (!_inLevelSeen)
+        {
+            _inLevelSeen = true;
+            if (!usable) { _rosterGap = true; return; }
+            _startRosterKnown = true;
+            for (int i = 0; i < lookups.Count; i++) _startRoster.Add(lookups[i]);
+            return;
+        }
+        if (!usable) { _rosterGap = true; return; }
+        foreach (ulong start in _startRoster)
+            if (!Contains(lookups, start)) _left.Add(start);
+    }
+
+    // One proven application: the bracket serial (positive) or the paired charge serial (negative), and each
+    // distinct receiver it gave health to. The same id is never counted twice, so a replayed result adds nothing.
+    public void NoteApplied(long applicationId, IReadOnlyList<ulong> receivers)
+    {
+        if (!_active || _frozen) return;
+        if (receivers == null || receivers.Count == 0) { NoteGlobalGap(); return; }
+        if (applicationId != 0L && !_applications.Add(applicationId)) return;
+        if (applicationId == 0L || _applications.Count > MaxApplications) { _globalGap = true; return; }
+        var seen = new HashSet<ulong>();
+        for (int i = 0; i < receivers.Count; i++)
+        {
+            ulong receiver = receivers[i];
+            if (receiver == 0UL) { _globalGap = true; continue; }
+            if (!seen.Add(receiver)) continue;
+            _counts.TryGetValue(receiver, out uint held);
+            if (held < uint.MaxValue) _counts[receiver] = held + 1U;
+        }
+    }
+
+    public void NoteUnmatched(ulong receiver) => NoteReceiverGap(receiver);
+
+    // 1.3.30 fix (host-collection review P1): a confirmed health-pack charge was spent and no receiver could
+    // be attributed to it (no heal inside the window). Whatever beneficiary it healed is unknown, so no
+    // beneficiary's received-pack census can be called whole; the host-native proof is withdrawn for all.
+    public void NoteUnpairedCharge()
+    {
+        if (_active && !_frozen) _globalGap = true;
+    }
+
+    public void NoteSkipped(ulong receiver) => NoteReceiverGap(receiver);
+
+    public void NoteRefusedHeal(ulong receiver) => NoteReceiverGap(receiver);
+
+    // A charge whose candidate set held more than one distinct receiver: the pack went to one of them and this
+    // machine cannot say which, so each candidate's count can no longer be exact.
+    public void NoteConflict(IReadOnlyList<ulong> candidates)
+    {
+        if (!_active || _frozen) return;
+        if (candidates == null || candidates.Count == 0) { _globalGap = true; return; }
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            ulong receiver = candidates[i];
+            if (receiver == 0UL) _globalGap = true; else _gap.Add(receiver);
+        }
+    }
+
+    public void NoteGlobalGap()
+    {
+        if (_active && !_frozen) _globalGap = true;
+    }
+
+    // True when a determined uncertainty exists for this beneficiary (or the whole run): a two-candidate
+    // charge, an unpaired charge, an unreadable remote pack, or a refused/unmatched giver-sourced heal.
+    // HostNegative's independent zero proof may not re-confirm a zero for such a beneficiary.
+    public bool Uncertain(ulong receiver)
+        => _active && (_globalGap || (receiver != 0UL && _gap.Contains(receiver)));
+
+    private void NoteReceiverGap(ulong receiver)
+    {
+        if (!_active || _frozen) return;
+        if (receiver == 0UL) _globalGap = true; else _gap.Add(receiver);
+    }
+
+    public uint Count(ulong receiver)
+        => receiver != 0UL && _counts.TryGetValue(receiver, out uint value) ? value : 0U;
+
+    public bool Covered(ulong receiver, bool receiverInSlot, bool isMasterNow)
+    {
+        if (!_active || !_anchored || !_masterAtStart || _authorityLost || !_hooksComplete) return false;
+        if (_globalGap || _rosterGap || !_startRosterKnown || receiver == 0UL || !receiverInSlot) return false;
+        bool master = _frozen ? _frozenMaster : isMasterNow;
+        if (!master || master != _masterAtStart) return false;
+        if (!_startRoster.Contains(receiver) || _left.Contains(receiver)) return false;
+        return !_gap.Contains(receiver);
+    }
+
+    public void Freeze()
+    {
+        if (!_active || _frozen) return;
+        _frozen = true;
+        _frozenMaster = _lastMaster;
+    }
+
+    // Compact, identity-free reason word for the bounded diagnostic line.
+    public string Why(ulong receiver, bool receiverInSlot, bool isMasterNow)
+    {
+        if (Covered(receiver, receiverInSlot, isMasterNow)) return "covered";
+        var parts = new List<string>(4);
+        if (!_active || !_anchored) parts.Add("unanchored");
+        if (!_masterAtStart || _authorityLost) parts.Add("authority");
+        if (!_hooksComplete) parts.Add("hooks");
+        if (!_startRosterKnown) parts.Add("roster-unknown");
+        if (_rosterGap || _left.Contains(receiver)) parts.Add("roster");
+        if (_globalGap) parts.Add("global-gap");
+        if (_gap.Contains(receiver)) parts.Add("receiver-gap");
+        if (receiver == 0UL || !receiverInSlot) parts.Add("seat");
+        if (!_startRoster.Contains(receiver)) parts.Add("late");
+        return parts.Count == 0 ? "withheld" : string.Join("+", parts);
+    }
+
+    private static bool ContainsZero(IReadOnlyList<ulong> values)
+    {
+        for (int i = 0; i < values.Count; i++) if (values[i] == 0UL) return true;
+        return false;
+    }
+
+    private static bool Contains(IReadOnlyList<ulong> values, ulong lookup)
+    {
+        for (int i = 0; i < values.Count; i++) if (values[i] == lookup) return true;
+        return false;
+    }
+}

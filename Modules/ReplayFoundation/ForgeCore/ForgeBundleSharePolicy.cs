@@ -13,6 +13,10 @@ internal static class ForgeBundleSharePolicy
     internal const string OwnerGuid = "NAinfini.ForgeCore";
     internal const string OwnerDllSha256 = "E5461363234C4AE32AA51734B8E3F208507D2FC0308FD646A8E8643EB9994035";
     internal static readonly Guid OwnerMvid = new("2a4d05a0-93d2-4502-89d2-ebfafa0b7940");
+    private const string Owner123DllSha256 = "4448F50FF119B403F11F6E852CCF818E5A06B64977762C083328CEEE3C7F8138";
+    private static readonly Guid Owner123Mvid = new("6b79edba-7280-47de-a20d-5be99f7a9306");
+    private static readonly Version Owner122Version = new(1, 2, 2, 0);
+    private static readonly Version Owner123Version = new(1, 2, 3, 0);
     internal const string OurMod = "HawChow.NativeSpectator.Core";
     internal const string FontFile = "ForgeUI-fonts.bundle";
     internal static readonly ForgeBundleIdentity Font = new(FontFile, 5333780, "348430828F92CB1FA1DDE10CCD6C7677E5F1B03F6B0D706A0F3712B3C5AA4DF3", true);
@@ -29,9 +33,16 @@ internal static class ForgeBundleSharePolicy
 
     internal static bool Exact(ForgeBundleIdentity expected, long bytes, string? hash)
         => bytes == expected.Length && string.Equals(hash, expected.Sha256, StringComparison.OrdinalIgnoreCase);
+    // A version is eligible for prewarming only. Borrowing also requires the matching
+    // assembly fingerprint, public API, owner continuity and an exact resource match.
+    internal static bool SupportedOwner(string version) => version is "1.2.2" or "1.2.3";
+
     internal static bool OwnerIdentity(string guid, Version? version, Guid mvid, string? dllHash)
-        => guid == OwnerGuid && version == new Version(1, 2, 2, 0) && mvid == OwnerMvid &&
-           string.Equals(dllHash, OwnerDllSha256, StringComparison.OrdinalIgnoreCase);
+        => guid == OwnerGuid &&
+           ((version == Owner122Version && mvid == OwnerMvid &&
+             string.Equals(dllHash, OwnerDllSha256, StringComparison.OrdinalIgnoreCase)) ||
+            (version == Owner123Version && mvid == Owner123Mvid &&
+             string.Equals(dllHash, Owner123DllSha256, StringComparison.OrdinalIgnoreCase)));
 
     internal static ForgeBundleRoute Route(ForgeBundleIdentity? known, ForgeBundleOwnerState state, long bytes, string? hash, bool externalResourceVerified)
     {

@@ -12,12 +12,17 @@ internal sealed class FrameBook
 
 		internal readonly Action Callback;
 
+		internal readonly string Method;
+
 		internal bool Reported;
 
 		internal Entry(string modId, Action callback)
 		{
 			ModId = modId;
 			Callback = callback;
+			var method = callback.Method;
+			var type = method.DeclaringType;
+			Method = type == null ? method.Name : type.Name + "." + method.Name;
 		}
 	}
 
@@ -55,7 +60,7 @@ internal sealed class FrameBook
 			Entry entry = _entries[i];
 			try
 			{
-				using (LandingTiming.Begin(landing, "callback", entry.ModId))
+				using (LandingTiming.Begin(landing, "callback", entry.ModId, -1, entry.Method))
 					entry.Callback();
 			}
 			catch (Exception ex)

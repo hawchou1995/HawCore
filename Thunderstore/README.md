@@ -1,18 +1,18 @@
 # HawCore
 
-GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawChow.HawCore`，版本 1.3.29。所有内置模组共用同一份全局配置，游戏设置页提供全中文的「模组设置」界面。
+GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawChow.HawCore`，版本 1.3.34。所有内置模组共用同一份全局配置，游戏设置页提供全中文的「模组设置」界面。
 
-源码与版本记录见 [GitHub — hawchou1995/HawCore](https://github.com/hawchou1995/HawCore)。
+源码见 [GitHub — hawchou1995/HawCore](https://github.com/hawchou1995/HawCore)。
 
 反馈见 [青橘社区反馈](https://qingju.me) 和 [小黑盒开黑频道](https://chat.xiaoheihe.cn/in1wpsjd)。
 
 ## 安装与依赖
 
 - 依赖 `BepInEx-BepInExPack_GTFO-3.2.4` 与 `GTFOModding-GTFO_API-0.6.1`，模组包管理器会自动带上依赖。
-- 同机混装已确认有风险：本机装了 CombatPanel 的，请把 HawCore 与 CombatPanel 同步更新，不要保留早于 1.19.99 的旧面板，以免它仍单独采集和发包；本机本轮医疗零次显示需面板 1.19.101 + 核心 ≥ 1.3.24，本轮推荐 HawCore 1.3.29 配 CombatPanel 1.19.101；旧版面板 1.19.99 可在 HawCore 1.3.28 下继续使用。CombatPanel 只负责本机界面，不装面板、只装同一版本的 HawCore 也能共享，队友不需要为了共享安装面板。
-- 手动安装时把包内 `BepInEx/plugins/HawCore/` 整个目录原样放进 GTFO 的同一路径。
+- 同时使用 CombatPanel 的玩家建议搭配 1.19.101。请勿同时加载早于 1.19.99 的面板，以免重复采集和发送统计。只装核心也能参与共享。医疗次数需要整局可靠记录，信息不足时显示问号。
+- 手动安装时把包内 `BepInEx/plugins/HawCore/` 整个目录原样放进 GTFO 的同一路径，保留其中的 `HawCore.dll`、`Assets/Audio/` 音频映射与 `ReplayFoundation/` 资源，不要拆开移动。
 - 内置模组全部编译在单一的 `HawCore.dll` 内，包内不附带任何独立模组 DLL。
-- 插件包成员固定为 `manifest.json`、`README.md`、`CHANGELOG.md`、`icon.png`、`BepInEx/plugins/HawCore/HawCore.dll`，以及随 `EquipmentTimers` 1.1.25 一同运行的 `BepInEx/plugins/HawCore/Assets/Audio/ready-sounds.json` 与同目录 `README.txt`。这两个音频映射文件必须与 `HawCore.dll` 同级放在 `Assets/Audio/`，供装备计时器在插件目录解析就绪提示音映射表，配置文件里 `使用自定义提示音映射` 默认开启，映射表缺失时回退默认就绪音。
+- `Assets/Audio/ready-sounds.json` 与同目录 `README.txt` 必须与 `HawCore.dll` 同级放在 `Assets/Audio/`，供装备计时器在插件目录解析就绪提示音映射表，配置文件里 `使用自定义提示音映射` 默认开启，映射表缺失时回退默认就绪音。
 
 ## 公共核心
 
@@ -53,15 +53,15 @@ GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawCho
 
 主武器与特殊武器分开比较。卡片读取游戏当前版本的原始属性，包括弹丸数、单弹丸伤害、散布、后坐、穿透、射击计时与弹药消耗，并展示满弹总伤、单次扳机总伤、不含换弹的两类 DPS 与补给效率（按 20% 补给率计算，显示去掉旧前缀，不影响实际计算）。综合评分使用八个维度，包括普通 DPS、精准倍率、满弹总伤、20% 补给效率、单次扳机伤害、有效射程、硬直 DPS 与换弹效率，默认权重依次为 12、8、15、15、10、18、10、12。每个维度可单独开关并调整权重，至少启用 5 项、最多 8 项，只对启用维度归一化，非法设置保留上次有效值并提示，旧五维权重会自动迁移且不改写磁盘上的旧键。卡片常用宽布局为三列按行展示属性、综合评分与八项指标，窄卡片自动改为两列，评分雷达与距离伤害曲线并排显示。评分雷达保留从图心直接连到外沿的完整轴线，外沿改标为与表格同样的整数轴分，真实未取整位置不变，落点随当前武器在同槽武器池中该项的排名变化，不画 50% 内圈，也没有固定每 10% 一圈的中间圈。刻度按去重后的不同数值分档，同值落在同一位置。排序除原有项目外，新增按精准倍率、有效射程、硬直 DPS、换弹时间与换弹效率排序。任一所启用维度缺项时该武器综合评分保持未评级，其余维度仍可显示与单独排序。评分基于与目标无关的静态名义形态，带加速、自动开火或命中后额外伤害的武器按未触发时的基础形态显示，不能确定的项目仍然保持 N/A。近战与职业工具显示适用的原始字段，不编造枪械排名。当游戏布局或操作方式出现不确定时，受影响的增强会停用并回退为原版选择器，第三方输入与不支持的菜单保持原版行为。
 
-下面两张是 1.3.16 旧版实测截图，仅作旧版卡片布局示意；1.3.17 至 1.3.28 的实际画面以游戏内实际显示为准。
+下面两张是旧版实测截图，仅作卡片布局示意，实际画面以游戏内实际显示为准。
 
-主武器 Buckland SBS III（1.3.16 旧版实测示意）
+主武器 Buckland SBS III（旧版实测示意）
 
-![主武器 Buckland SBS III 武器数据卡（1.3.16 旧版实测示意）](https://raw.githubusercontent.com/hawchou1995/HawCore/v1.3.16/docs/images/weapon-card-primary.png)
+![主武器 Buckland SBS III 武器数据卡（旧版实测示意）](https://raw.githubusercontent.com/hawchou1995/HawCore/v1.3.16/docs/images/weapon-card-primary.png)
 
-特殊武器 Lockwood 300（1.3.16 旧版实测示意）
+特殊武器 Lockwood 300（旧版实测示意）
 
-![特殊武器 Lockwood 300 武器数据卡（1.3.16 旧版实测示意）](https://raw.githubusercontent.com/hawchou1995/HawCore/v1.3.16/docs/images/weapon-card-special.png)
+![特殊武器 Lockwood 300 武器数据卡（旧版实测示意）](https://raw.githubusercontent.com/hawchou1995/HawCore/v1.3.16/docs/images/weapon-card-special.png)
 
 ## 设置与配置
 
@@ -77,7 +77,7 @@ GTFO 公共核心库与内置模组合集，独立 BepInEx 插件，GUID `HawCho
 
 ## 接入约定
 
-- CombatPanel 1.19.99 起在编译期引用 `HawCore.dll` 的共享统计类型，并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.17`；旧版面板仍通过反射读取 `HawCore.HawCorePlugin.Current` 与 `.Service`，并继续走原有的单独采集和发包路径，所以本机装了面板时请把它和核心一起更新到 1.19.99，不要同机混装。HawCore 未安装或注册被拒时只记录一条降级日志并继续走既有 v8 路径。CombatPanel 1.19.100 起需要 HawCore 1.3.20 及以上（联机补给计数），并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.20`；CombatPanel 1.19.101 起需要 HawCore 1.3.24 及以上（本机本轮医疗零次显示需面板 1.19.101 + 核心 ≥ 1.3.24，本轮推荐 HawCore 1.3.29），并在 `BepInDependency` 中声明 `HawChow.HawCore >= 1.3.24`；HawCore 1.3.28 仍兼容旧版 CombatPanel 1.19.99。
+- 与外置 Forge Core 1.2.2 或 1.2.3 同时使用时，HawCore 只会借用已核对过的共享资源。若安装文件或特效资源不匹配，将跳过对应特效，避免重复加载。
 - 外部模组可通过 `HawSettings.Register(...)` 注册自己的设置页入口，配置同样落在 `GTFO_HawCore` 目录，并自动获得中文「模组设置」中的可编辑项；如需把编辑入口联排到模组行，可注册同分类、Id 为“模块 ID + `.editor`”的自定义入口。
 
 ## 兼容与来源

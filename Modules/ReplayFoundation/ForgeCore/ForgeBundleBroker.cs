@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace HawReplayFoundation;
 
-/// <summary>Optional verified ForgeCore 1.2.2 cache broker. Called on existing main-thread asset loads only.
+/// <summary>Optional verified ForgeCore cache broker. Called on existing main-thread asset loads only.
 /// No private reflection, assembly loading, foreign bundle ownership, or fallback duplicate load.</summary>
 internal static class ForgeBundleBroker
 {
@@ -50,10 +50,13 @@ internal static class ForgeBundleBroker
             // Resource verification may reset for pre-verification candidates, but native load attempts are process lifetime.
             checkedOwner=instance;ownerAssembly=null;loadBytes=null;resources.Clear();
             var type=instance.GetType();var assembly=type.Assembly;
+            string pluginVersion = info.Metadata.Version.ToString();
+            Version? assemblyVersion = assembly.GetName().Version;
             if(type.FullName!="ForgeCore.Plugin"||assembly.GetName().Name!="ForgeCore"||info.Metadata.GUID!=ForgeBundleSharePolicy.OwnerGuid||
-                info.Metadata.Version.ToString()!="1.2.2"||string.IsNullOrEmpty(info.Location)||string.IsNullOrEmpty(assembly.Location)||!SamePath(info.Location,assembly.Location))return ForgeBundleOwnerState.Unverified;
+                !ForgeBundleSharePolicy.SupportedOwner(pluginVersion)||assemblyVersion?.ToString(3)!=pluginVersion||
+                string.IsNullOrEmpty(info.Location)||string.IsNullOrEmpty(assembly.Location)||!SamePath(info.Location,assembly.Location))return ForgeBundleOwnerState.Unverified;
             string hash;using(var file=File.OpenRead(assembly.Location))hash=Digest(file);
-            if(!ForgeBundleSharePolicy.OwnerIdentity(info.Metadata.GUID,assembly.GetName().Version,assembly.ManifestModule.ModuleVersionId,hash))return ForgeBundleOwnerState.Unverified;
+            if(!ForgeBundleSharePolicy.OwnerIdentity(info.Metadata.GUID,assemblyVersion,assembly.ManifestModule.ModuleVersionId,hash))return ForgeBundleOwnerState.Unverified;
             var api=assembly.GetType("ForgeCore.Assets",false,false);
             var method=api?.GetMethod("LoadBytes",BindingFlags.Public|BindingFlags.Static|BindingFlags.DeclaredOnly,null,new[]{typeof(string),typeof(string),typeof(byte[])},null);
             if(api==null||!api.IsPublic||method==null||method.ReturnType!=typeof(AssetBundle)||method.IsGenericMethod)return ForgeBundleOwnerState.Unverified;
@@ -83,6 +86,29 @@ internal static class ForgeBundleBroker
             return continuity.Observe(true,info.Instance,true)==ForgeBundleOwnerState.Verified&&ReferenceEquals(info.Instance,expected)&&ReferenceEquals(checkedOwner,expected)&&loadBytes!=null;
         }
         catch{continuity.Unknown();return false;}
+    }
+
+    // Read-only prewarm probe. True only when Owner() would certainly refuse the shared bundle: the
+    // registered ForgeCore entry is visibly not the audited owner, or the ForgeCore assembly is loaded
+    // without its registered owner. It never observes/confirms continuity, never touches checkedOwner,
+    // ownerAssembly, loadBytes or resources, and never consumes the process-lifetime attempted tokens.
+    // Unknown startup state, unreadable metadata, or matching metadata still requiring the full hash /
+    // API verification return false so callers keep their original protection and landing decides.
+    internal static bool OwnerCertainlyUnverified()
+    {
+        try
+        {
+            var plugins=IL2CPPChainloader.Instance?.Plugins;
+            if(plugins==null)return false;
+            if(!plugins.TryGetValue(ForgeBundleSharePolicy.OwnerGuid,out var info))
+                return Array.Exists(AppDomain.CurrentDomain.GetAssemblies(),a=>string.Equals(a.GetName().Name,"ForgeCore",StringComparison.Ordinal));
+            if(info.Instance==null)return true;
+            if(info.Metadata.GUID!=ForgeBundleSharePolicy.OwnerGuid||!ForgeBundleSharePolicy.SupportedOwner(info.Metadata.Version.ToString())||string.IsNullOrEmpty(info.Location))return true;
+            var type=info.Instance.GetType();var assembly=type.Assembly;
+            return type.FullName!="ForgeCore.Plugin"||assembly.GetName().Name!="ForgeCore"||
+                string.IsNullOrEmpty(assembly.Location)||!SamePath(info.Location,assembly.Location);
+        }
+        catch{return false;}
     }
 
     private static bool ExternalResource(ForgeBundleIdentity known)

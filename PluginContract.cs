@@ -6,7 +6,7 @@ public static class HawPluginInfo
 {
     public const string Guid = "HawChow.HawCore";
     public const string Name = "HawCore";
-    public const string Version = "1.3.29";
+    public const string Version = "1.3.34";
 }
 
 // The plugin lifecycle kept free of BepInEx so the headless suite can exercise load / new round /

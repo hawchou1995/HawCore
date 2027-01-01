@@ -177,7 +177,8 @@ internal static class CombatSync
             // 1.19.100: the three per-run capture delegates the exchange reads to build and project kind7 supply
             // evidence. They only read the trackers; a machine without capture hooks answers "not proven" rather
             // than inventing a zero.
-            Exchange.ConfigureSupplyEvidence(SupplyTracker.LocalSupplyMask, SupplyTracker.LocalMedicalContribution, SupplyTracker.HostCanConfirmNoMedical);
+            Exchange.ConfigureSupplyEvidence(SupplyTracker.LocalSupplyMask, SupplyTracker.LocalMedicalContribution, SupplyTracker.HostCanConfirmNoMedical,
+                SupplyTracker.HostNativeMedicalCount, SupplyTracker.HostNativeMedicalCovered, SupplyTracker.HostNativeMedicalUncertain);
             // 1.19.101: the terminal supply handoff line is written once per run straight to the log; it must not
             // be dropped by the 256-line reported-sync cap or the exact-text set the per-packet lines share.
             Exchange.SupplyDiagnostic = text =>

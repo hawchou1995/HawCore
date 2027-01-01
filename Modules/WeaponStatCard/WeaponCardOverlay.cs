@@ -617,7 +617,7 @@ internal sealed partial class WeaponCardOverlay : MonoBehaviour
     [HideFromIl2Cpp]
     private WeaponControl Hit(Frame frame)
     {
-        if(!frame.CursorValid)return default;float x=frame.X,y=frame.Y;
+        if(!WeaponCardRenderGuard.FrameInteractive(paintedFrame,Time.frameCount))return default;if(!frame.CursorValid)return default;float x=frame.X,y=frame.Y;
         if(frame.MenuInteractive)foreach(var option in frame.Menu)if(option.Rect.Contains(x,y))return option.Control;
         if(frame.HeaderInteractive&&frame.Controls.Valid&&active!=null&&WeaponCardRanking.IsRankedSlot(active.Scope.Slot))
         {

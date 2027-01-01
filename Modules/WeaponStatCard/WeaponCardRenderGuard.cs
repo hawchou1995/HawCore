@@ -27,6 +27,12 @@ internal static class WeaponCardRenderGuard
     [HideFromIl2Cpp]
     internal static Font? FontOrNull(Font? font) => Alive(font) ? font : null;
 
+    // A control is clickable only while a painted frame is still on screen (the same or previous frame).
+    // The first deferred frame paints nothing, so invisible buttons can never capture a press.
+    [HideFromIl2Cpp]
+    internal static bool FrameInteractive(int paintedFrame, int frame)
+        => paintedFrame >= 0 && frame >= paintedFrame && frame - paintedFrame <= 1;
+
     // Single-sample scalar rasterisation: 32*32*10 edge tests instead of 32*32*4*10 vector tests.
     [HideFromIl2Cpp]
     internal static Texture2D BuildStarTexture(bool solid)

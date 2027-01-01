@@ -146,7 +146,7 @@ internal sealed class SettlementRows
             a.SetSupplyView(mask, Math.Max(b.ViewAmmoUses, a.SelfAmmoUses),
                 Math.Max(b.ViewToolUses, a.SelfToolUses),
                 Math.Max(b.ViewMedicalUses, Math.Max(a.SelfMedicalUses, a.HostMedicalObservedLowerBound)),
-                b.SupplyWithdrawnMask);
+                b.SupplyWithdrawnMask, (byte)(b.SupplyCleanupWithdrawnMask & ~mask & 7));
             return;
         }
         if (!b.HasSupplyView) return;
@@ -154,12 +154,15 @@ internal sealed class SettlementRows
         byte known = (byte)(a.SupplyKnownMask & 7);
         byte withdrawn = (byte)((a.SupplyWithdrawnMask | b.SupplyWithdrawnMask) & 7);
         byte prevKnown = (byte)(b.SupplyKnownMask & 7);
-        byte cleanup = (byte)(a.SupplyCleanupWithdrawnMask & 7);
-        RetainSupplyKind(ref a.ViewAmmoUses, b.ViewAmmoUses, (prevKnown & 1) != 0, (cleanup & 1) != 0, ref known, ref withdrawn, 1);
-        RetainSupplyKind(ref a.ViewToolUses, b.ViewToolUses, (prevKnown & 2) != 0, (cleanup & 2) != 0, ref known, ref withdrawn, 2);
-        RetainSupplyKind(ref a.ViewMedicalUses, b.ViewMedicalUses, (prevKnown & 4) != 0, (cleanup & 4) != 0, ref known, ref withdrawn, 4);
+        // 1.3.30: a cleanup marker carried by either snapshot stays latched for the bits it still describes;
+        // a bit restored from the previous snapshot (cleanup-only) is no longer a lost proof.
+        byte cleanup = (byte)((a.SupplyCleanupWithdrawnMask | b.SupplyCleanupWithdrawnMask) & 7);
+        RetainSupplyKind(ref a.ViewAmmoUses, b.ViewAmmoUses, (prevKnown & 1) != 0, (cleanup & 1) != 0, ref known, ref withdrawn, ref cleanup, 1);
+        RetainSupplyKind(ref a.ViewToolUses, b.ViewToolUses, (prevKnown & 2) != 0, (cleanup & 2) != 0, ref known, ref withdrawn, ref cleanup, 2);
+        RetainSupplyKind(ref a.ViewMedicalUses, b.ViewMedicalUses, (prevKnown & 4) != 0, (cleanup & 4) != 0, ref known, ref withdrawn, ref cleanup, 4);
         a.SupplyKnownMask = known;
         a.SupplyWithdrawnMask = withdrawn;
+        a.SupplyCleanupWithdrawnMask = (byte)(cleanup & ~known & 7);
     }
 
     // One kind of the settlement merge. A cleanup-only loss (roster emptied, authority frame unreadable,
@@ -167,7 +170,7 @@ internal sealed class SettlementRows
     // an explicit newer withdrawal carries no cleanup bit and still clears the proof, and a live higher
     // positive still wins over the retained high-water exactly as before.
     private static void RetainSupplyKind(ref long live, long previous, bool previousKnown, bool cleanupOnly,
-        ref byte known, ref byte withdrawn, byte bit)
+        ref byte known, ref byte withdrawn, ref byte cleanup, byte bit)
     {
         // A newer complete low value conflicts with the old high-water: cleanup must not turn that
         // high-water into an exact proof. Cleanup only restores a missing bit (or the same value).
@@ -176,12 +179,14 @@ internal sealed class SettlementRows
         {
             live = previous;
             known |= bit;
+            cleanup = (byte)(cleanup & ~bit);
             return;
         }
         if (previous > live)
         {
             live = previous;
             withdrawn |= (byte)(known & bit);
+            cleanup = (byte)(cleanup & ~bit);
             known = (byte)(known & ~bit);
         }
     }
